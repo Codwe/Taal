@@ -1859,3 +1859,7 @@ section.dailyHero {
 @media (max-width:540px){
  .day .todayRow>div {background:#fff1d3d9}
 }
+
+main.loading { width: 100%; margin: 0; min-height: 100svh; text-align: center; gap: 16px; padding: 24px; }
+.loading p { margin: 0; }
+.loading button { padding: 10px 24px; border: 1px solid currentColor; border-radius: 12px; background: transparent; cursor: pointer; }

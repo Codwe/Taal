@@ -172,7 +172,7 @@ export default function Game({ refresh }) {
   function msg(t) {
     E(t)
     clearTimeout(toast.current)
-    toast.current = setTimeout(() => E(''), 3200)
+    if (player.current) toast.current = setTimeout(() => E(''), 3200)
   }
   function open(x) {
     if (
@@ -278,7 +278,7 @@ export default function Game({ refresh }) {
     } catch {
       if (i === seq.current) {
         down(true)
-        msg('تعذّر الاتصال، جارٍ إعادة المحاولة')
+        msg('تعذّر الاتصال بالسيرفر، اضغط إعادة المحاولة')
       }
     } finally {
       if (op !== 'sync') {
@@ -389,6 +389,7 @@ export default function Game({ refresh }) {
     return (
       <main className="loading">
         <h1>تعال</h1>
+        {!error && <p role="status">جارٍ الاتصال بالسيرفر…</p>}
         {error && (
           <>
             {error}
