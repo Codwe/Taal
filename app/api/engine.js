@@ -1,3 +1,4 @@
+import verses from './verses.json' with { type: 'json' }
 import { randomInt, randomUUID } from 'node:crypto'
 import hard from './daily.js'
 import { questions as base } from './bank.js'
@@ -28,6 +29,17 @@ function detail(o, show = false) {
     explain: show ? q[7] : undefined,
   }
 }
+// Draw one of each kind. Saved server-side, independently of client reloads.
+function dayDraw(previous = []) {
+  const used = new Set(previous.map((i) => Q[i]?.[2]))
+  return mix([0, 1, 2]).map((group) => {
+    const choices = mix(Array.from({ length: 8 }, (_, n) => base.length + 8 * group + n))
+    const id = choices.find((i) => !used.has(Q[i][2]))
+    used.add(Q[id][2])
+    return id
+  })
+}
+// Legacy turn order for someone partway through a challenge during the upgrade.
 export function daily(d) {
   let result = [],
     used = new Set()
@@ -203,6 +215,20 @@ export function run(db, key, b, now = Date.now()) {
     if (u.solo?.type === 'daily') delete u.solo
     dirty = true
   }
+  if (u.dayPack?.day !== day) {
+    const resume = u.daily.n > 0 || (u.solo?.type === 'daily' && u.solo.day === day)
+    u.dayPack = { day, ids: resume ? daily(day) : dayDraw(u.dayPack?.ids) }
+    dirty = true
+  }
+  let verse
+  if (op === 'visit') {
+    const recent = u.recentVerses || []
+    const blocked = new Set(recent)
+    do {
+      verse = verses[random(verses.length)]
+    } while (blocked.has(verse.id))
+    u.recentVerses = [verse.id, ...recent.slice(0, 49)]
+  }
   let d = u.daily,
     friend = typeof b.id === 'string' ? U[b.id] : null
   function seat(pid = id) {
@@ -240,8 +266,8 @@ export function run(db, key, b, now = Date.now()) {
   if (op === 'appearance') {
     const { scene, palette, opacity, carving } = b
     for (let [value, max] of [
-      [scene, 3],
-      [palette, 5],
+      [scene, 5],
+      [palette, 9],
       [opacity, 100],
       [carving, 100],
     ])
@@ -383,7 +409,7 @@ export function run(db, key, b, now = Date.now()) {
     check(pool.length, 'لا توجد أخطاء للمراجعة')
     if (b.type === 'daily') {
       check(d.n < 3 && u.completed !== day, 'أنهيت تحدي اليوم بالفعل')
-      pool = daily(day).slice(d.n)
+      pool = u.dayPack.ids.slice(d.n)
     } else pool = mix(pool).slice(0, ['بقاء', 'دقيقة'].includes(b.type) ? 75 : 10)
     u.solo = {
       deadline: b.type === 'دقيقة' ? now + 60000 : null,
@@ -492,7 +518,7 @@ export function run(db, key, b, now = Date.now()) {
       appearance: u.appearance,
       user: pub(u),
       daily: d,
-      preview: detail(ask(daily(day)[0])),
+      verse,
       friends: u.friends.map((i) => ({
         ...pub(U[i]),
         busy: !!U[i].room,

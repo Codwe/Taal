@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowLeft, Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react'
-import { appearance, defaults } from './appearance'
-export function Auth({ refresh }) {
+import { FocusPanel } from './appearance'
+export function Auth({ refresh, theme, close, reason }) {
   const [create, setCreate] = useState(false),
     [show, Show] = useState(false),
     [message, report] = useState(''),
@@ -18,6 +18,7 @@ export function Auth({ refresh }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           op: create ? 'register' : 'login',
+          theme,
           username: form.get('username'),
           password: form.get('password'),
         }),
@@ -36,75 +37,80 @@ export function Auth({ refresh }) {
     }
   }
   return (
-    <div
-      className="shell illustration auth"
-      style={appearance({ ...defaults, scene: 3, palette: 0, opacity: 94, carving: 7 })}
-    >
-      <main className="welcome">
-        <div className="brand">تَعَال</div>
-        <h1>تحديات الشعر العربي</h1>
-        <div className="switch">
-          {['تسجيل الدخول', 'إنشاء حساب'].map((label, i) => (
-            <button
-              key={label}
-              aria-pressed={create === !!i}
-              disabled={sending}
-              onClick={() => {
-                report('')
-                setCreate(!!i)
-                Show(false)
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <form onSubmit={submit}>
-          <label htmlFor="username">اسم المستخدم</label>
-          <div className="field">
-            <UserRound />
-            <input
-              id="username"
-              name="username"
-              autoComplete="username"
-              dir="auto"
-              required
-              minLength={3}
-              maxLength={18}
-              placeholder="اكتب اسم المستخدم"
-            />
-          </div>
-          {create && <small>من 3 إلى 18 حرفًا عربيًا أو إنجليزيًا أو رقمًا أو _</small>}
-          <label htmlFor="password">كلمة المرور</label>
-          <div className="field">
-            <LockKeyhole />
-            <input
-              type={show ? 'text' : 'password'}
-              id="password"
-              dir="auto"
-              name="password"
-              minLength={8}
-              maxLength={128}
-              autoComplete={create ? 'new-password' : 'current-password'}
-              required
-              placeholder={create ? '8 أحرف على الأقل' : 'اكتب كلمة المرور'}
-            />
-            <button
-              type="button"
-              className="icon"
-              aria-label={show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-              onClick={() => Show(!show)}
-            >
-              {show ? <EyeOff /> : <Eye />}
-            </button>
-          </div>
-          {message && <div role="alert">{message}</div>}
-          <button className="light" type="submit" disabled={sending}>
-            {sending ? 'لحظة من فضلك…' : create ? 'إنشاء حساب واللعب' : 'دخول'}
-            <ArrowLeft size={21} />
+    <FocusPanel className="welcome" title="حساب تعال" close={close}>
+      <button className="icon exitAuth" aria-label="إغلاق" onClick={close}>
+        ×
+      </button>
+      <div className="brand">تَعَال</div>
+      <p>
+        {reason === 'حسابي'
+          ? 'سجّل دخولك أو أنشئ حسابًا جديدًا'
+          : 'سجّل الدخول عشان تقدر تشارك في المنافسات وتلعب مع أصحابك.'}
+      </p>
+      <div className="switch">
+        {['تسجيل الدخول', 'إنشاء حساب'].map((label, i) => (
+          <button
+            key={label}
+            aria-pressed={create === !!i}
+            disabled={sending}
+            onClick={() => {
+              report('')
+              setCreate(!!i)
+              Show(false)
+            }}
+          >
+            {label}
           </button>
-        </form>
-      </main>
-    </div>
+        ))}
+      </div>
+      <form onSubmit={submit}>
+        <label htmlFor="username">اسم المستخدم</label>
+        <div className="field">
+          <UserRound />
+          <input
+            id="username"
+            name="username"
+            autoComplete="username"
+            dir="auto"
+            required
+            minLength={3}
+            maxLength={18}
+            placeholder="اكتب اسم المستخدم"
+          />
+        </div>
+        {create && <small>من 3 إلى 18 حرفًا عربيًا أو إنجليزيًا أو رقمًا أو _</small>}
+        <label htmlFor="password">كلمة المرور</label>
+        <div className="field">
+          <LockKeyhole />
+          <input
+            type={show ? 'text' : 'password'}
+            id="password"
+            dir="auto"
+            name="password"
+            minLength={8}
+            maxLength={128}
+            autoComplete={create ? 'new-password' : 'current-password'}
+            required
+            placeholder={create ? '8 أحرف على الأقل' : 'اكتب كلمة المرور'}
+          />
+          <button
+            type="button"
+            className="icon"
+            aria-label={show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+            onClick={() => Show(!show)}
+          >
+            {show ? <EyeOff /> : <Eye />}
+          </button>
+        </div>
+        {message && <div role="alert">{message}</div>}
+        <button className="light" type="submit" disabled={sending}>
+          {sending ? 'لحظة من فضلك…' : create ? 'إنشاء حساب واللعب' : 'دخول'}
+          <ArrowLeft size={21} />
+        </button>
+      </form>
+      <button className="bare" onClick={close}>
+        متابعة كضيف
+      </button>
+    </FocusPanel>
   )
 }

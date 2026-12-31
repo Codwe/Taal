@@ -1,37 +1,33 @@
+import { Scene, Verse } from './Scene'
 import { Auth } from './auth'
-import { Appearance, appearance, defaults } from './appearance'
+import { flushSync } from 'react-dom'
+import { Appearance, appearance, defaults, Guide } from './appearance'
 import { useEffect, useState, useRef } from 'react'
 import {
   UserRound,
+  ArrowLeft,
+  Palette,
+  CircleHelp,
+  LockKeyhole,
   Settings,
   UsersRound,
   ChartNoAxesColumn,
   Flame,
   CalendarDays,
-  Swords,
-  DoorOpen,
-  Feather,
-  BookOpen,
-  Layers,
-  PenLine,
   Copy,
   X,
   Check,
   Plus,
-  Clock3,
   History,
   RotateCcw,
   Trophy,
   Zap,
-  ChevronLeft,
   Crown,
   UserPlus,
   Bookmark,
   NotebookPen,
   BookMarked,
 } from 'lucide-react'
-const cats = ['النحو', 'معاني الكلمات', 'مقصد الشاعر', 'جميع الأقسام'],
-  icons = [PenLine, BookOpen, Feather, Layers]
 const modes = { cup: 'البطولة', speed: 'السرعة', normal: 'بالتناوب' }
 function Poem({ q }) {
   return (
@@ -87,23 +83,88 @@ export default function Game({ refresh }) {
     [prefs, A] = useState({}),
     [book, K] = useState([]),
     [view, V] = useState(null)
-  useEffect(() => {
-    let esc = (e) => {
-      if (e.key === 'Escape') {
-        M('')
-        edit(null)
-        P((x) => (x === 'solo' ? x : ''))
-      }
+  const [tab, switchTab] = useState(0),
+    [auth, askLogin] = useState(''),
+    [guide, tour] = useState(false)
+  const [preview, paint] = useState(null)
+  const guest = !!data?.guest
+  const savedTheme = data?.appearance || defaults
+  function transition(change) {
+    if (
+      !document.startViewTransition ||
+      prefs['تقليل الحركة'] ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      change()
+      return
     }
-    document.addEventListener('keydown', esc)
-    return () => document.removeEventListener('keydown', esc)
+    document.startViewTransition(() => flushSync(change))
+  }
+  function showEditor() {
+    M('')
+    edit({ ...savedTheme })
+  }
+  function updateTheme(next) {
+    const apply = () => (guide ? paint(next) : edit(next))
+    const prev = preview || draft || savedTheme
+    if (prev.scene !== next.scene) transition(apply)
+    else apply()
+  }
+  function startGuide() {
+    edit(null)
+    M('')
+    paint({ ...savedTheme })
+    tour(true)
+  }
+  function endGuide(action) {
+    if (busy) return
+    const finish = () => {
+      try {
+        localStorage.setItem('taal.tour.2', 'done')
+      } catch {}
+      transition(() => {
+        paint(null)
+        tour(false)
+        if (action === 'auth') askLogin('حسابي')
+      })
+    }
+    if (preview && JSON.stringify(preview) !== JSON.stringify(savedTheme))
+      call('appearance', preview, finish)
+    else finish()
+  }
+  function login(reason) {
+    M('')
+    askLogin(reason)
+  }
+  function handlePref(x) {
+    const next = { ...prefs, [x]: !prefs[x] }
+    A(next)
+    try {
+      localStorage.taalPrefs = JSON.stringify(next)
+    } catch {}
+  }
+  const escape = useRef()
+  escape.current = () => {
+    if (auth) askLogin('')
+    else if (guide) endGuide('skip')
+    else {
+      M('')
+      edit(null)
+      P((x) => (x === 'solo' ? x : ''))
+    }
+  }
+  useEffect(() => {
+    function keys(e) {
+      if (e.key === 'Escape') escape.current()
+    }
+    document.addEventListener('keydown', keys)
+    return () => document.removeEventListener('keydown', keys)
   }, [])
   const lock = useRef(false),
     offset = useRef(0),
     toast = useRef(0),
     seq = useRef(0)
-  const [guest, setGuest] = useState(false),
-    [hidden, hide] = useState(false),
+  const [hidden, hide] = useState(false),
     [offline, down] = useState(false)
   const player = useRef(null),
     live = useRef(null),
@@ -114,6 +175,20 @@ export default function Game({ refresh }) {
     toast.current = setTimeout(() => E(''), 3200)
   }
   function open(x) {
+    if (
+      guest &&
+      [
+        'انضمام إلى غرفة',
+        'الأصدقاء',
+        'إحصائيات الأصدقاء',
+        'الترتيب العالمي',
+        'ترتيب اليوم',
+        'دعوة صديق',
+      ].includes(x)
+    ) {
+      login(x)
+      return
+    }
     M('')
     P(x)
     F(null)
@@ -121,6 +196,7 @@ export default function Game({ refresh }) {
     if (!x || x === 'solo') window.scrollTo(0, 0)
   }
   function homePage() {
+    switchTab(0)
     open('')
     edit(null)
     hide(true)
@@ -140,14 +216,19 @@ export default function Game({ refresh }) {
       const res = await fetch('/api', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ op, player: player.current, code: live.current?.code, ...args }),
+        body: JSON.stringify({
+          op: !player.current && op === 'sync' ? 'visit' : op,
+          guest,
+          player: player.current,
+          code: live.current?.code,
+          ...args,
+        }),
         signal: AbortSignal.timeout(9000),
       })
       const d = await res.json()
       if (i !== seq.current) return
       if (res.status === 401) {
-        setGuest(true)
-        set(null)
+        refresh()
         return
       }
       if (d.error) {
@@ -165,6 +246,16 @@ export default function Game({ refresh }) {
       }
       if (!player.current) {
         player.current = d.user.id
+        if (!d.room) {
+          try {
+            if (!localStorage.getItem('taal.tour.2')) {
+              paint(d.appearance || defaults)
+              tour(true)
+            }
+          } catch {
+            tour(true)
+          }
+        }
         try {
           K(JSON.parse(localStorage['taalBook.' + d.user.id] || '[]'))
         } catch {}
@@ -181,7 +272,7 @@ export default function Game({ refresh }) {
       live.current = d.room || null
       offset.current = d.now - Date.now() + Math.min(350, (Date.now() - start) / 2)
       N(Date.now() + offset.current)
-      set(d)
+      set((prev) => ({ ...d, verse: d.verse || prev?.verse }))
       down(false)
       done?.(d)
     } catch {
@@ -212,6 +303,13 @@ export default function Game({ refresh }) {
   }, [])
   useEffect(() => {
     if (!u) return
+    if (guest) {
+      const onReturn = () => {
+        if (document.visibilityState === 'visible') call()
+      }
+      document.addEventListener('visibilitychange', onReturn)
+      return () => document.removeEventListener('visibilitychange', onReturn)
+    }
     let timer
     const soon = () => {
       clearTimeout(timer)
@@ -231,7 +329,7 @@ export default function Game({ refresh }) {
     }
   }, [u?.id])
   useEffect(() => {
-    if (guest) return
+    if (!u || (guest && !(s?.deadline && page === 'solo'))) return
     const t = setInterval(
       () => call(),
       offline
@@ -244,12 +342,15 @@ export default function Game({ refresh }) {
             ? 1200
             : 12000,
     )
-    const n = setInterval(() => N(Date.now() + offset.current), r?.state === 'play' ? 100 : 600)
+    const n =
+      r?.state === 'play' || (s?.deadline && page === 'solo')
+        ? setInterval(() => N(Date.now() + offset.current), r?.state === 'play' ? 150 : 500)
+        : null
     return () => {
       clearInterval(t)
       clearInterval(n)
     }
-  }, [r?.state, page, s?.deadline, guest, offline])
+  }, [r?.state, page, s?.deadline, guest, offline, u?.id])
   useEffect(() => {
     if (!r?.q?.waiting) return
     const t = setTimeout(() => call(), Math.max(100, r.start - Date.now() - offset.current + 90))
@@ -263,6 +364,10 @@ export default function Game({ refresh }) {
     call('solo', { type }, () => open('solo'))
   }
   function room(op, args) {
+    if (guest) {
+      login('إنشاء غرفة')
+      return
+    }
     if (r && ['create', 'join'].includes(op)) {
       msg('غادر الغرفة الحالية أولًا')
       return
@@ -279,7 +384,7 @@ export default function Game({ refresh }) {
       localStorage['taalBook.' + u.id] = JSON.stringify(a)
     } catch {}
   }
-  if (guest) return <Auth refresh={refresh} />
+
   if (!data)
     return (
       <main className="loading">
@@ -411,7 +516,7 @@ export default function Game({ refresh }) {
       ? r.state === 'play' && r.eligible.includes(u.id) && !me.answered && now >= r.start && now < r.end
       : !feedback
     return (
-      <section className="panel quiz" key={r?.index ?? s?.n}>
+      <section className="panel quiz" key={r?.index ?? s.n - Number(!!feedback)}>
         <div className="row">
           <b>
             {r
@@ -730,119 +835,131 @@ export default function Game({ refresh }) {
           </div>
         )}
 
-        <section className="hero">
-          <div className="copy">
-            <div className="eyebrow">
-              <CalendarDays size={19} />
-              تحدي اليوم <span className="count">3 أسئلة</span>
+        <section className="dailyHero">
+          <Verse line={data.verse} />
+          <div className="todayRow">
+            <div>
+              <CalendarDays size={18} />
+              <strong>تحدّي اليوم</strong>
+              <span>3 أسئلة</span>
             </div>
-            <Poem q={data.preview} />
-            <button className="light daily" onClick={() => (done ? open('ترتيب اليوم') : solo('daily'))}>
-              {done ? <Check /> : <Zap size={19} fill="currentColor" />}
+            <button
+              className="light daily"
+              onClick={() => (done ? open(guest ? 'إحصائياتي' : 'ترتيب اليوم') : solo('daily'))}
+            >
+              {done ? <Check size={19} /> : <Zap size={18} />}
               {done
                 ? 'أكملت التحدي · ' + daily.score + '/3'
                 : daily.n
                   ? 'أكمل تحدي اليوم'
                   : 'ابدأ تحدي اليوم'}
+              <ArrowLeft size={18} />
             </button>
           </div>
         </section>
-        <h2>العب مع أصدقائك</h2>
-        <div className="pair">
-          <button className="tile" onClick={() => room('create')}>
-            <span className="square">
-              <Swords />
-            </span>
-            <span>
-              إنشاء غرفة<small>اختر نمط اللعب وادعُ أصحابك</small>
-            </span>
-            <ChevronLeft />
-          </button>
-          <button className="tile" onClick={() => open('انضمام إلى غرفة')}>
-            <span className="square">
-              <DoorOpen />
-            </span>
-            <span>
-              انضمام إلى غرفة<small>ادخل باستخدام كود الغرفة</small>
-            </span>
-            <ChevronLeft />
-          </button>
-        </div>
-        <h2>تدريب فردي</h2>
-        <div className="cats">
-          {cats.map((c, i) => {
-            let I = icons[i]
-            return (
-              <button key={c} onClick={() => solo(i === 3 ? '' : c)}>
-                <I />
-                {c}
+        <div className="gameNav">
+          <h2>اختر تحدّيك</h2>
+          <div className="seg">
+            {['فردي', 'مع الأصدقاء', 'نشاطك'].map((t, i) => (
+              <button key={i} aria-pressed={i === tab} onClick={() => switchTab(i)}>
+                {t}
               </button>
-            )
-          })}
+            ))}
+            <i style={{ transform: 'translateX(' + -100 * tab + '%)' }} />
+          </div>
         </div>
-        <h2>تحديات فردية</h2>
-        <div className="pair">
-          <button className="tile" onClick={() => solo('بقاء')}>
-            <span className="square">
-              <Flame />
-            </span>
-            <span>
-              تحدي البقاء<small>أول خطأ ينهي التحدي • أفضل نتيجة {u.best}</small>
-            </span>
-            <ChevronLeft />
+        {tab === 0 ? (
+          <div key="solo" className="decks">
+            {[
+              ['النحو', 'أعرب كلمة من البيت', '10 أسئلة', 'النحو'],
+              ['معاني الكلمات', 'اكتشف المعنى من السياق', '10 أسئلة', 'معاني الكلمات'],
+              ['مقصد الشاعر', 'اقرأ ما بين السطور', '10 أسئلة', 'مقصد الشاعر'],
+              ['تدريب شامل', 'أسئلة من الأقسام الثلاثة', '10 أسئلة', ''],
+              ['تحدّي البقاء', 'أول خطأ ينهي التحدّي', 'فرصة واحدة', 'بقاء'],
+              ['سباق الدقيقة', 'كم سؤالًا تحلّ في دقيقة؟', '60 ثانية', 'دقيقة'],
+            ].map(([title, sub, count, type], i) => (
+              <Scene key={title} {...{ title, sub, count, i }} onClick={() => solo(type)} />
+            ))}
+          </div>
+        ) : tab === 1 ? (
+          <div key="team" className="decks team">
+            <Scene
+              title="إنشاء غرفة"
+              sub="اختر النمط وادعُ أصحابك"
+              count="3 أنماط"
+              i={4}
+              action="أنشئ"
+              onClick={() => room('create')}
+            />
+            <Scene
+              title="انضمام إلى غرفة"
+              sub="ادخل بكود من 6 أرقام"
+              count="غرفة خاصة"
+              i={3}
+              action="انضم"
+              onClick={() => open('انضمام إلى غرفة')}
+            />
+            {guest && (
+              <div className="guestNote">
+                <LockKeyhole size={17} /> اللعب الجماعي متاح للمسجّلين{' '}
+                <button className="bare" onClick={() => login('مع الأصدقاء')}>
+                  سجّل الدخول
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div key="activity" className="decks activity">
+            {[
+              'مراجعة الأخطاء',
+              'الأبيات المحفوظة',
+              'سجل الإجابات',
+              'إحصائياتي',
+              'ترتيب اليوم',
+              'الترتيب العالمي',
+            ].map((t, i) => {
+              const I = [RotateCcw, BookMarked, History, ChartNoAxesColumn, Flame, Trophy][i]
+              return (
+                <button key={t} style={{ '--i': i }} onClick={() => (i ? open(t) : solo('errors'))}>
+                  <I />
+                  {t}
+                  {i > 3 && guest && <LockKeyhole size={15} />}
+                </button>
+              )
+            })}
+          </div>
+        )}
+        <footer>
+          <button className="bare" onClick={startGuide}>
+            <CircleHelp size={17} /> دليل الموقع
           </button>
-          <button className="tile" onClick={() => solo('دقيقة')}>
-            <span className="square">
-              <Clock3 />
-            </span>
-            <span>
-              سباق الدقيقة<small>كم إجابة صحيحة في 60 ثانية؟</small>
-            </span>
-            <ChevronLeft />
+          <span>✦</span>
+          <button className="bare" onClick={showEditor}>
+            <Palette size={17} /> شكل الموقع
           </button>
-        </div>
-        <h2>نشاطك</h2>
-        <div className="cats">
-          {['مراجعة الأخطاء', 'الأبيات المحفوظة', 'سجل الإجابات', 'ترتيب اليوم'].map((x, i) => {
-            let I = [RotateCcw, BookMarked, History, Trophy][i]
-            return (
-              <button key={x} onClick={() => (i ? open(x) : solo('errors'))}>
-                <I />
-                {x}
-              </button>
-            )
-          })}
-        </div>
+        </footer>
       </>
     )
   }
   function settings() {
     return (
       <>
-        <button
-          className="appearanceLink"
-          onClick={() => {
-            M('')
-            edit({ ...defaults, ...data.appearance })
-          }}
-        >
+        <button onClick={showEditor}>
+          <Palette size={18} />
           المظهر والثيمات
-          <ChevronLeft size={19} />
         </button>
-        {['تقليل الحركة', 'تكبير الأبيات', 'إخفاء زخارف الخلفية'].map((x) => (
-          <label className="row line" key={x}>
-            {x}
-            <input
-              type="checkbox"
-              checked={!!prefs[x]}
-              onChange={() => {
-                let a = { ...prefs, [x]: !prefs[x] }
-                A(a)
-                localStorage.taalPrefs = JSON.stringify(a)
-              }}
-            />
-          </label>
-        ))}
+        <button onClick={startGuide}>
+          <CircleHelp size={18} />
+          دليل الموقع
+        </button>
+        <label className="row line">
+          تقليل الحركة
+          <input
+            checked={!!prefs['تقليل الحركة']}
+            type="checkbox"
+            onChange={() => handlePref('تقليل الحركة')}
+          />
+        </label>
       </>
     )
   }
@@ -958,43 +1075,61 @@ export default function Game({ refresh }) {
         ))
       : 'لم يكمل أحد التحدي بعد'
   }
-  const overlay = !!draft || !!(page && page !== 'solo')
-  const chosen = draft || data.appearance || defaults
+  const overlay = !!auth || guide || !!draft || !!(page && page !== 'solo')
+  const chosen = preview || draft || savedTheme
   return (
     <div
       style={appearance(chosen)}
       className={
         'shell ' +
-        (chosen.scene === 1 ? '' : 'illustration ') +
+        'theme' +
+        chosen.scene +
+        ' ' +
+        (chosen.scene === 4 ? 'day ' : 'night ') +
         (prefs['تقليل الحركة'] ? 'still ' : '') +
         (prefs['تكبير الأبيات'] ? 'big ' : '') +
-        (!draft && prefs['إخفاء زخارف الخلفية'] ? 'clean' : '')
+        (!guide && prefs['إخفاء زخارف الخلفية'] ? 'clean' : '')
       }
       onClick={() => menu && M('')}
     >
-      <header className={overlay ? 'overlayHeader' : ''} onClick={(e) => e.stopPropagation()}>
+      <header
+        inert={!!auth || guide}
+        className={overlay ? 'overlayHeader' : ''}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div inert={overlay}>
-          {pop('الأصدقاء', UsersRound)}
-          {pop('الإحصائيات', ChartNoAxesColumn, [
-            'إحصائياتي',
-            'إحصائيات الأصدقاء',
-            'الترتيب العالمي',
-            'ترتيب اليوم',
-          ])}
+          {guest ? (
+            <button className="loginLink" onClick={() => login('حسابي')}>
+              <UserRound size={18} />
+              تسجيل الدخول
+            </button>
+          ) : (
+            pop('الملف الشخصي', UserRound, [
+              'تعديل الملف الشخصي',
+              'إحصائياتي',
+              'الأصدقاء',
+              'سجل الإجابات',
+              'تسجيل الخروج',
+            ])
+          )}
+          <Fire v={u.streak} />
+          {!guest && pop('الأصدقاء', UsersRound)}
         </div>
         <button className="logo" aria-label="تعال، الصفحة الرئيسية" onClick={homePage}>
           تَعَال
         </button>
         <div inert={overlay}>
+          <button className="icon" title="شكل الموقع" aria-label="شكل الموقع" onClick={showEditor}>
+            <Palette />
+          </button>
+          {pop(
+            'الإحصائيات',
+            ChartNoAxesColumn,
+            guest
+              ? ['إحصائياتي', 'سجل الإجابات', 'ترتيب اليوم', 'الترتيب العالمي']
+              : ['إحصائياتي', 'إحصائيات الأصدقاء', 'الترتيب العالمي', 'ترتيب اليوم'],
+          )}
           {pop('الإعدادات', Settings)}
-          {pop('الملف الشخصي', UserRound, [
-            'تعديل الملف الشخصي',
-            'إحصائياتي',
-            'الأصدقاء',
-            'سجل الإجابات',
-            'تسجيل الخروج',
-          ])}
-          <Fire v={u.streak} />
         </div>
       </header>
       <main inert={overlay} className={(r && !hidden) || page === 'solo' ? '' : 'landing'}>
@@ -1035,7 +1170,7 @@ export default function Game({ refresh }) {
           جارٍ استعادة الاتصال…
         </div>
       )}
-      {!page && !menu && !r && !draft && data.invites.length > 0 && (
+      {!overlay && !menu && !r && data.invites.length > 0 && (
         <aside className="incoming" role="status">
           {invite(data.invites[0])}
         </aside>
@@ -1059,21 +1194,21 @@ export default function Game({ refresh }) {
           </section>
         </div>
       )}
+      {auth && <Auth reason={auth} close={() => askLogin('')} theme={chosen} refresh={refresh} />}
+      {guide && <Guide a={chosen} change={updateTheme} finish={endGuide} guest={guest} busy={busy} />}
       {draft && (
         <Appearance
           a={draft}
-          change={edit}
+          change={updateTheme}
           busy={busy}
+          prefs={prefs}
+          onPref={handlePref}
+          replay={startGuide}
           close={() => edit(null)}
           save={() =>
             call('appearance', draft, () => {
-              const next = { ...prefs, 'إخفاء زخارف الخلفية': false }
-              A(next)
               edit(null)
               msg('تم حفظ المظهر')
-              try {
-                localStorage.taalPrefs = JSON.stringify(next)
-              } catch {}
             })
           }
         />
