@@ -1,0 +1,4 @@
+# Only for a dedicated public HTTPS domain with the supplied nginx proxy.
+PUBLIC_ORIGIN=https://play.example.com
+TRUST_PROXY=1
+PORT=3000

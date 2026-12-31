@@ -1,0 +1,143 @@
+// Start a disposable server with its own database and test the same HTTP endpoints used by the browser.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
+import { DatabaseSync } from 'node:sqlite'
+const dir = mkdtempSync(join(tmpdir(), 'taal-test-'))
+let child, url
+async function start() {
+  child = spawn(process.execPath, ['server.mjs'], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    env: { ...process.env, PORT: '0', HOST: '127.0.0.1', PUBLIC_ORIGIN: '', DATA_DIR: dir },
+  })
+  const [line] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(6000) })
+  url = 'http://127.0.0.1:' + line.toString().match(/port (\d+)/)[1]
+}
+async function stop() {
+  if (child?.exitCode === null && !child.killed) {
+    child.kill()
+    await once(child, 'exit')
+  }
+}
+const client = () => {
+  let cookie = ''
+  return {
+    get cookie() {
+      return cookie
+    },
+    async go(op = 'sync', args = {}, expected = 200) {
+      const res = await fetch(url + '/api', {
+        method: 'POST',
+        headers: { cookie, 'Content-Type': 'application/json', origin: url },
+        body: JSON.stringify({ op, ...args }),
+        signal: AbortSignal.timeout(5000),
+      })
+      const d = await res.json()
+      assert.equal(res.status, expected, op + ' ' + (d.error || ''))
+      const value = res.headers.get('set-cookie')
+      if (value) {
+        assert.match(value, /HttpOnly/)
+        cookie = value.split(';')[0]
+      }
+      return d
+    },
+  }
+}
+try {
+  await start()
+  const a = client(),
+    b = client(),
+    c = client(),
+    password = 'example-private-456'
+  const A = { username: 'شاعر', password },
+    B = { username: 'player_2', password }
+  assert.equal((await fetch(url + '/')).status, 200)
+  assert.equal((await fetch(url + '/data/taal.sqlite')).status, 404)
+  assert.equal((await fetch(url + '/app/api/bank.js')).status, 404)
+  await a.go('sync', {}, 401)
+  await Promise.all([a.go('register', A), b.go('register', B)])
+  await c.go('register', { ...B, username: 'Player_2' }, 409)
+  await c.go('login', { ...B, password: 'wrongsecret' }, 401)
+  const uid = (await a.go()).user.id,
+    bid = (await b.go()).user.id
+  await a.go('add', { handle: B.username })
+  assert.equal((await b.go()).requests[0].id, uid)
+  await b.go('accept', { id: uid })
+  const code = (await a.go('create')).room.code
+  const controller = new AbortController()
+  const stream = await fetch(url + '/events', {
+    headers: { cookie: b.cookie },
+    signal: controller.signal,
+  })
+  const reader = stream.body.getReader()
+  await reader.read()
+  await a.go('invite', { code, id: bid })
+  const packet = await Promise.race([reader.read(), pause(2000).then(() => ({}))])
+  assert.match(new TextDecoder().decode(packet.value), /data: sync/)
+  controller.abort()
+  assert.equal((await b.go()).invites[0].code, code)
+  await b.go('dismiss', { code })
+  assert.equal((await b.go()).invites.length, 0)
+  await a.go('invite', { code, id: bid })
+  await b.go('join', { code })
+  await b.go('join', { code }, 400)
+  await b.go('config', { code, mode: 'normal', limit: 12 }, 400)
+  await a.go('start', { code }, 400)
+  await Promise.all([a, b].map((p) => p.go('ready', { code, ready: true })))
+  const r = (await a.go('start', { code })).room
+  assert(r.q.waiting)
+  assert(!r.q.text)
+  const pick = { room: code, index: r.index, questionKey: r.questionKey, pick: 0 }
+  await a.go('pick', pick, 400)
+  await pause(1280)
+  const q = (await a.go()).room.q
+  assert.equal(q.options.length, 4)
+  assert.equal(q.correct, undefined)
+  await a.go('pick', pick)
+  await a.go('pick', pick, 400)
+  const sync = await b.go()
+  assert.equal(sync.room.seats[0].pick, undefined)
+  assert.equal(sync.room.seats[0].answered, true)
+  await b.go('pick', pick)
+  assert.equal((await a.go()).room.state, 'reveal')
+  const theme = { scene: 2, palette: 4, opacity: 80, carving: 8 }
+  await a.go('appearance', theme)
+  await stop()
+  const db = new DatabaseSync(join(dir, 'taal.sqlite'), { readOnly: true })
+  const rows = db.prepare('SELECT * FROM accounts').all()
+  assert.notEqual(rows[0].salt, rows[1].salt)
+  assert.notEqual(rows[0].hash, rows[1].hash)
+  assert(!JSON.stringify(rows).includes(password))
+  db.close()
+  await start()
+  assert.deepEqual((await a.go()).appearance, theme)
+  assert.equal((await b.go()).room.code, code)
+  await a.go('leave', { code })
+  await b.go('leave', { code })
+  await b.go('profile', { name: 'لاعب', handle: 'changed' })
+  await b.go('logout')
+  await b.go('sync', {}, 401)
+  await b.go('login', B, 401)
+  await b.go('login', { ...B, username: 'changed' })
+  assert.equal((await b.go()).user.id, bid)
+  const group = [a, b, ...Array.from({ length: 7 }, () => client())]
+  for (const [i, p] of group.slice(2).entries())
+    await p.go('register', { username: 'extra' + i, password })
+  const room = (await a.go('create')).room
+  await Promise.all(group.slice(1, 8).map((p) => p.go('join', { code: room.code })))
+  await group[8].go('join', { code: room.code }, 400)
+  await Promise.all(group.slice(0, 8).map((p) => p.go('ready', { code: room.code, ready: true })))
+  assert.equal((await a.go()).room.seats.filter((p) => p.ready).length, 8)
+  await a.go('leave', { code: room.code })
+  assert.notEqual((await b.go()).room.host, uid)
+  console.log(
+    'HTTP registration/login, invite stream, private picks, restart, 8-seat concurrency and host handoff PASS',
+  )
+} finally {
+  await stop()
+  rmSync(dir, { recursive: true, force: true })
+}
