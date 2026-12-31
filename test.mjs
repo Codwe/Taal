@@ -106,15 +106,15 @@ assert.throws(() => play('solo', { type: 'daily' }))
 assert(!t.solo.q)
 console.log('daily resume, 730 dates, one reward PASS')
 let themesDb = { users: {}, rooms: {} }
-for (let scene = 0; scene < 4; scene++)
-  for (let palette = 0; palette < 6; palette++) {
-    const a = { scene, palette, opacity: scene * 30, carving: palette * 20 }
+for (let scene = 0; scene < 6; scene++)
+  for (let palette = 0; palette < 10; palette++) {
+    const a = { scene, palette, opacity: scene * 20, carving: palette * 10 }
     assert(run(themesDb, 'demo', { op: 'appearance', ...a }).dirty)
     themesDb = JSON.parse(JSON.stringify(themesDb))
     assert.deepEqual(run(themesDb, 'demo', {}).data.appearance, a)
     assert(!run(themesDb, 'other', {}).data.appearance)
   }
-for (let invalid of [{ scene: 4 }, { palette: 6 }, { opacity: -1 }, { carving: 101 }, { scene: 1.2 }])
+for (let invalid of [{ scene: 6 }, { palette: 10 }, { opacity: -1 }, { carving: 101 }, { scene: 1.2 }])
   assert.throws(
     () =>
       run(themesDb, 'demo', {
@@ -127,7 +127,7 @@ for (let invalid of [{ scene: 4 }, { palette: 6 }, { opacity: -1 }, { carving: 1
       }),
     /اختيار غير صالح/,
   )
-console.log('24 theme pairs, validation, persistence and account isolation PASS')
+console.log('60 theme pairs, validation, persistence and account isolation PASS')
 // The final score screen must retain the winner even after they leave.
 {
   const w = { users: {}, rooms: {} }
@@ -159,4 +159,56 @@ console.log('24 theme pairs, validation, persistence and account isolation PASS'
   assert.equal(again.seats.length, 1)
   assert.equal(again.seats[0].ready, false)
   console.log('Winner retention, one points award, host transfer and rematch PASS')
+}
+
+import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import selections from './app/api/verses.json' with { type: 'json' }
+{
+  const raw = JSON.parse(gunzipSync(readFileSync('app/api/poems.json.gz')))
+  const index = new Map(raw.map((r) => [Number(r.poem_id), r]))
+  const normalized = (t) =>
+    t
+      .replace(/[^ء-غف-ي]/g, '')
+      .replace(/[إأآ]/g, 'ا')
+      .replace(/ؤ/g, 'و')
+      .replace(/[ئى]/g, 'ي')
+  assert.equal(index.size, 1000)
+  assert.equal(new Set(selections.map((v) => v.id)).size, 1000)
+  for (const v of selections) {
+    const r = index.get(v.id)
+    assert(r && r.source_url === 'https://www.aldiwan.net/poem' + v.id + '.html')
+    assert(r.full_text.split('\n').some((line) => normalized(line) === normalized(v.a + v.b)))
+    assert(v.meaning.length > 40)
+  }
+  const db = { users: {}, rooms: {} }
+  const today = Date.now()
+  const go = (key, op = 'visit', now = today) => run(db, key, { op }, now).data
+  const draws = new Set()
+  for (let n = 0; n < 40; n++) {
+    const k = 'reader' + n
+    const first = go(k)
+    const profile = db.users[first.user.id]
+    const original = profile.dayPack.ids.slice()
+    draws.add(original.join('-'))
+    assert(!first.dayPack && !first.daily.ids && !first.preview)
+    assert.notEqual(first.verse.id, go(k).verse.id)
+    assert(!go(k, 'sync').verse)
+    assert.deepEqual(original, profile.dayPack.ids)
+    let before = []
+    for (let d = 0; d < 30; d++) {
+      go(k, 'sync', today + d * 86400000)
+      const pack = profile.dayPack.ids.map((i) => hard[i - questions.length])
+      assert.equal(new Set(pack.map((q) => q[1])).size, 3)
+      assert.equal(new Set(pack.map((q) => q[2])).size, 3)
+      for (const q of pack) assert(!before.includes(q[2]))
+      before = pack.map((q) => q[2])
+    }
+  }
+  assert(draws.size > 1)
+  const verses = Array.from({ length: 51 }, () => go('reader').verse.id)
+  assert.equal(new Set(verses).size, 51)
+  console.log(
+    '1,000 distinct source poems verified, 50-visit exclusion window, 40 independent profiles x 30 days PASS',
+  )
 }

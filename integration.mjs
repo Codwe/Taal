@@ -49,6 +49,34 @@ const client = () => {
 }
 try {
   await start()
+  // Guest sessions cannot mutate accounts, reach the arena or appear on the board.
+  const visitor = client()
+  const welcome = await visitor.go('visit')
+  assert(welcome.guest)
+  assert.deepEqual(welcome.board, [])
+  const g = (op, args = {}, status = 200) =>
+    visitor.go(op, { guest: true, player: welcome.user.id, ...args }, status)
+  for (const op of ['add', 'accept', 'invite', 'create', 'join', 'ready', 'start', 'profile', 'replay'])
+    await g(op, { code: '123456' }, 403)
+  await g('pick', { room: '123456', pick: 1 }, 403)
+  await visitor.go('join', { code: '123456' }, 401)
+  const themeGuest = { scene: 5, palette: 7, opacity: 80, carving: 0 }
+  await g('appearance', themeGuest)
+  for (const type of ['النحو', 'معاني الكلمات', 'مقصد الشاعر', 'بقاء', 'دقيقة', '']) {
+    const training = await g('solo', { type })
+    assert.equal(training.solo.q.options.length, 4)
+  }
+  let day = await g('solo', { type: 'daily' })
+  for (let i = 0; i < 3; i++) day = await g('pick', { index: i, q: day.solo.q.id, pick: 0 })
+  assert.equal(day.user.streak, 1)
+  await g('solo', { type: 'daily' }, 400)
+  const again = await visitor.go('visit')
+  assert(welcome.verse?.a && again.verse?.meaning && welcome.verse.id !== again.verse.id)
+  assert.deepEqual(again.appearance, themeGuest)
+  assert.equal(again.log.length, 3)
+  assert.equal(again.user.streak, 1)
+  assert.equal((await client().go('visit')).daily.n, 0)
+  console.log('Guest solo, themes, daily streak, isolated history and competition restrictions PASS')
   const a = client(),
     b = client(),
     c = client(),
@@ -62,6 +90,7 @@ try {
   await Promise.all([a.go('register', A), b.go('register', B)])
   await c.go('register', { ...B, username: 'Player_2' }, 409)
   await c.go('login', { ...B, password: 'wrongsecret' }, 401)
+  assert.equal((await a.go()).board.length, 2)
   const uid = (await a.go()).user.id,
     bid = (await b.go()).user.id
   await a.go('add', { handle: B.username })

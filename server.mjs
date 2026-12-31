@@ -74,6 +74,65 @@ function issue(res, token = '') {
       (secure ? '; Secure' : ''),
   )
 }
+// An unranked session has its own tiny arena. It cannot reach the shared rooms or rankings.
+db.exec(
+  'CREATE TABLE IF NOT EXISTS visitors (token TEXT PRIMARY KEY, expires INTEGER NOT NULL, state TEXT NOT NULL); CREATE INDEX IF NOT EXISTS visitor_expiry ON visitors(expires)',
+)
+const readVisitor = db.prepare('SELECT state FROM visitors WHERE token=? AND expires>?')
+const writeVisitor = db.prepare('INSERT OR REPLACE INTO visitors VALUES(?,?,?)')
+const pruneVisitors = db.prepare('DELETE FROM visitors WHERE expires<=?')
+pruneVisitors.run(Date.now())
+setInterval(() => pruneVisitors.run(Date.now()), 3600000).unref()
+const visitorCookie = cookie + '-practice'
+function visitor(req, res, b) {
+  const ip = (process.env.TRUST_PROXY === '1' && req.headers['x-real-ip']) || req.socket.remoteAddress
+  if (
+    !['visit', 'sync', 'pick', 'solo', 'appearance'].includes(b.op) ||
+    b.room ||
+    b.code ||
+    b.questionKey
+  )
+    denied('سجّل الدخول للعب مع الأصدقاء', 403)
+  if (
+    b.op === 'solo' &&
+    !['', 'daily', 'بقاء', 'دقيقة', 'النحو', 'معاني الكلمات', 'مقصد الشاعر', 'errors'].includes(b.type)
+  )
+    denied('نوع التدريب غير متاح')
+  const previous = (req.headers.cookie || '')
+    .split(/; */)
+    .find((k) => k.startsWith(visitorCookie + '='))
+    ?.slice(visitorCookie.length + 1)
+  const now = Date.now(),
+    saved = previous && readVisitor.get(sha(previous), now)
+  if (!saved && b.op !== 'visit') denied('انتهت جلسة الضيف', 401)
+  if (!saved) limit('visits:' + ip, 100, 60000)
+  const token = saved ? previous : randomBytes(32).toString('hex')
+  const id = sha(token)
+  limit('guest:' + id, 100, 10000)
+  const solo = saved ? JSON.parse(saved.state) : { users: {}, rooms: {} }
+  const { dirty, data } = run(solo, 'practice', b, now)
+  if (b.player && data.user.id !== b.player) denied('تغيّرت الجلسة', 401)
+  if (dirty || b.op === 'visit') {
+    const lifetime = 30 * 86400
+    writeVisitor.run(id, now + lifetime * 1000, JSON.stringify(solo))
+    if (b.op === 'visit')
+      res.setHeader(
+        'Set-Cookie',
+        visitorCookie +
+          '=' +
+          token +
+          '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' +
+          lifetime +
+          (secure ? '; Secure' : ''),
+      )
+  }
+  data.user.name = 'ضيف'
+  data.user.points = 0
+  data.user.handle = 'guest'
+  data.board = []
+  return send(res, { ...data, guest: true })
+}
+
 function transaction(fn) {
   db.exec('BEGIN IMMEDIATE')
   try {
@@ -119,6 +178,10 @@ async function auth(b, res, ip, old) {
       const u = userFor(key)
       u.name = name
       u.handle = name
+      if (b.theme && typeof b.theme === 'object') {
+        const { scene, palette, opacity, carving } = b.theme
+        run(world, key, { op: 'appearance', scene, palette, opacity, carving })
+      }
       save.run(JSON.stringify(world))
     } else {
       if (
@@ -166,7 +229,7 @@ function players(r) {
   return (r?.seats || []).filter((p) => !p.bot && !p.departed).map((p) => p.id)
 }
 const ops = new Set(
-  'sync add accept decline create leave invite dismiss join ready bot remove config start solo pick appearance profile replay'.split(
+  'visit sync add accept decline create leave invite dismiss join ready bot remove config start solo pick appearance profile replay'.split(
     ' ',
   ),
 )
@@ -190,7 +253,7 @@ function game(who, b) {
   const prior = world.rooms[u.room],
     before = players(prior),
     stamp = prior && JSON.stringify(prior)
-  const changed = op !== 'sync'
+  const changed = op !== 'sync' && op !== 'visit'
   if (
     ['invite', 'leave', 'ready', 'bot', 'remove', 'config', 'start', 'replay'].includes(op) &&
     (!prior || b.code !== prior.code)
@@ -348,7 +411,8 @@ const server = http.createServer(async (req, res) => {
           (process.env.TRUST_PROXY === '1' && req.headers['x-real-ip']) || req.socket.remoteAddress,
           who,
         )
-      if (!who.key) denied('سجّل الدخول', 401)
+      if (!who.key && (b.op === 'visit' || b.guest === true)) return visitor(req, res, b)
+      if (!who.key || b.guest === true) denied('سجّل الدخول', 401)
       if (b.op === 'logout') {
         drop.run(who.token)
         closeStreams(who.token)
