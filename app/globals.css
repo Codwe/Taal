@@ -1405,16 +1405,6 @@ form {
     margin: 31px 0 15px;
   }
 }
-html:has(.day) .loading {
-  background: #fff1d3;
-  color: #763c19;
-}
-@media (prefers-color-scheme: light) {
-  .loading {
-    background: #fff1d3;
-    color: #763c19;
-  }
-}
 main:has(.dailyHero) {
   width: min(100%, 1070px);
 }
@@ -1848,18 +1838,76 @@ section.dailyHero {
     font-size: 13px;
   }
 }
-.day .todayRow>div,.day .dailyHero+.gameNav h2{
-  text-shadow:0 0 5px #fff3d8,0 0 12px #fff1d3;
+.day .todayRow > div,
+.day .dailyHero + .gameNav h2 {
+  text-shadow:
+    0 0 5px #fff3d8,
+    0 0 12px #fff1d3;
 }
-.day .todayRow>div{
-  background:linear-gradient(to left,#ffefd2db 155px,transparent 290px);
-  border-radius:12px;
-  padding:4px 8px;
+.day .todayRow > div {
+  background: linear-gradient(to left, #ffefd2db 155px, transparent 290px);
+  border-radius: 12px;
+  padding: 4px 8px;
 }
-@media (max-width:540px){
- .day .todayRow>div {background:#fff1d3d9}
+@media (max-width: 540px) {
+  .day .todayRow > div {
+    background: #fff1d3d9;
+  }
 }
 
-main.loading { width: 100%; margin: 0; min-height: 100svh; text-align: center; gap: 16px; padding: 24px; }
-.loading p { margin: 0; }
-.loading button { padding: 10px 24px; border: 1px solid currentColor; border-radius: 12px; background: transparent; cursor: pointer; }
+/* Startup is always black, independent of the selected site theme. */
+html:has(.loading),
+body:has(.loading) {
+  background: #000;
+}
+main.loading {
+  width: 100%;
+  margin: 0;
+  min-height: 100svh;
+  text-align: center;
+  background: #000;
+  color: #f8efdd;
+  gap: 12px;
+  padding: 24px;
+}
+.loading h1 {
+  font-size: clamp(58px, 12vw, 88px);
+  line-height: 1.4;
+  animation: logoEnter 0.48s cubic-bezier(0.16, 0.84, 0.24, 1) both;
+}
+.loading p {
+  margin: 0;
+  color: #8e887e;
+  font-size: 15px;
+  animation: startupHint 0.32s ease 0.18s both;
+}
+.loading button {
+  padding: 10px 24px;
+  border: 1px solid #ffffff36;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+}
+@keyframes logoEnter {
+  from {
+    opacity: 0;
+    transform: translateY(17px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes startupHint {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.answers button.active,
+.answers button.yes,
+.answers button.no {
+  transition: none;
+}

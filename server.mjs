@@ -4,7 +4,7 @@ import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util'
 import { readFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join, extname, resolve } from 'node:path'
-import { run, tick, validHandle, GameError } from './app/api/engine.js'
+import { run, tick, validHandle, GameError, roomView, publicPlayer } from './app/api/engine.js'
 import { gzipSync } from 'node:zlib'
 
 process.umask(0o077)
@@ -202,7 +202,21 @@ async function auth(b, res, ip, old) {
 function closeStreams(token) {
   for (const list of streams.values()) for (const c of list) if (c.token === token) c.res.end()
 }
-function events(res, who) {
+// Full API responses and live room updates share an ordering within this server process.
+const epoch = randomUUID()
+let revision = 0
+function wire() {
+  return { epoch, revision: ++revision }
+}
+function roomFrame(u, version = wire(), now = Date.now()) {
+  return {
+    wire: version,
+    now,
+    user: publicPlayer(u, now),
+    room: roomView(world.rooms[u.room], world.users, u.id, now) || null,
+  }
+}
+function events(res, who, live = false) {
   const list = streams.get(who.key) || new Set()
   if (list.size >= 10) denied('عدد النوافذ المفتوحة كبير', 429)
   streams.set(who.key, list)
@@ -211,18 +225,34 @@ function events(res, who) {
     'Cache-Control': 'no-store, no-transform',
     'X-Accel-Buffering': 'no',
   })
-  res.write('retry: 1500\n\n')
-  const client = { ...who, res }
+  res.socket?.setNoDelay(true)
+  res.flushHeaders()
+  res.write('retry: 1000\n\n')
+  const client = { ...who, res, live, playerId: userFor(who.key)?.id }
   list.add(client)
   res.on('close', () => {
     list.delete(client)
     if (!list.size) streams.delete(who.key)
   })
 }
-function notify(ids) {
+function notify(ids, direct = false) {
+  const version = wire()
   for (const id of new Set(ids)) {
-    const list = streams.get(world.users[id]?.key)
-    if (list) for (const c of list) if (!c.res.writableEnded) c.res.write('data: sync\n\n')
+    const u = world.users[id]
+    const list = streams.get(u?.key)
+    if (!list) continue
+    let frame
+    for (const c of list) {
+      if (c.res.writableEnded || c.res.destroyed) continue
+      if (c.expires <= Date.now() || c.res.writableLength > 65536) {
+        c.res.destroy()
+        continue
+      }
+      if ((direct === true || direct?.has?.(id)) && c.live && u.room && world.rooms[u.room]) {
+        frame ||= 'event: room\ndata: ' + JSON.stringify(roomFrame(u, version)) + '\n\n'
+        c.res.write(frame)
+      } else c.res.write('data: sync\n\n')
+    }
   }
 }
 function players(r) {
@@ -292,9 +322,13 @@ function game(who, b) {
           ids.push(person.id)
       }
     }
-    notify(ids)
+    const roomOnly =
+      value.roomChanged &&
+      ((op === 'pick' && b.room) ||
+        ['ready', 'start', 'config', 'bot', 'remove', 'leave', 'replay', 'join'].includes(op))
+    notify(ids, roomOnly ? new Set(players(value.after)) : false)
   }
-  return value.data
+  return { ...value.data, wire: wire() }
 }
 // One authoritative clock per room. No browser drives the match.
 const opened = new Map()
@@ -329,12 +363,24 @@ setInterval(() => {
       }
     }
     if (dirty) save.run(JSON.stringify(world))
-    notify(updates)
+    if (updates.size) notify(updates, true)
   } catch (e) {
     console.error('clock:', e.message)
     world = read()
   }
 }, 100).unref()
+setInterval(() => {
+  for (const list of streams.values()) {
+    const client = list.values().next().value
+    const r = world.rooms[world.users[client?.playerId]?.room]
+    if (!r || r.state === 'done') continue
+    for (const c of list) {
+      if (!c.live || c.res.writableEnded || c.res.destroyed) continue
+      if (c.res.writableLength > 65536) c.res.destroy()
+      else c.res.write('event: pulse\ndata: alive\n\n')
+    }
+  }
+}, 1000).unref()
 setInterval(() => {
   const now = Date.now()
   db.prepare('DELETE FROM sessions WHERE expires<=?').run(now)
@@ -399,7 +445,7 @@ const server = http.createServer(async (req, res) => {
       const who = identify(req)
       if (path === '/events' && req.method === 'GET') {
         if (!who.key) denied('سجّل الدخول', 401)
-        return events(res, who)
+        return events(res, who, new URL(req.url, 'http://local').searchParams.get('live') === '1')
       }
       if (req.method !== 'POST' || req.headers['content-type']?.split(';')[0] !== 'application/json')
         denied('طلب غير صالح', 415)
@@ -420,6 +466,12 @@ const server = http.createServer(async (req, res) => {
         return send(res, { ok: true })
       }
       if (!session.get(who.token, Date.now())) denied('سجّل الدخول', 401)
+      if (b.op === 'roomSync') {
+        limit('room-sync:' + who.key, 100, 10000)
+        const u = userFor(who.key)
+        if (!u || (b.player && u.id !== b.player)) denied('سجّل الدخول من جديد', 401)
+        return send(res, roomFrame(u))
+      }
       return send(res, game(who, b))
     }
     const f = files.get(path === '/' ? '/index.html' : path)

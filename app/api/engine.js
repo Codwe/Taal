@@ -161,12 +161,54 @@ export function tick(r, U, now) {
     }
   return true
 }
+const cairoDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Cairo' })
+function dayNumber(now) {
+  return Math.floor(Date.parse(cairoDate.format(now)) / 86400000)
+}
+export function publicPlayer(x, now, day = dayNumber(now)) {
+  return {
+    id: x.id,
+    name: x.name,
+    handle: x.handle,
+    points: x.points,
+    best: x.best || 0,
+    streak: x.completed >= day - 1 ? x.streak : 0,
+    good: x.good,
+    total: x.total,
+    wins: x.wins,
+    games: x.games,
+    online: now - x.last < 45000,
+    daily: x.daily?.day === day && x.daily.trio && x.daily.n === 3 ? x.daily.score : null,
+  }
+}
+export function roomView(r, U, id, now, day = dayNumber(now)) {
+  return (
+    r && {
+      ...r,
+      uid: undefined,
+      deck: undefined,
+      q:
+        r.q &&
+        (r.state === 'play' && now < r.start
+          ? { type: Q[r.q.i][1], waiting: true }
+          : detail(r.q, r.state !== 'play')),
+      seats: r.seats.map((p) => ({
+        ...p,
+        online: !p.departed && (p.bot || now - U[p.id]?.last < 35000),
+        delay: undefined,
+        smart: undefined,
+        streak: U[p.id] ? publicPlayer(U[p.id], now, day).streak : 0,
+        answered: p.pick != null,
+        pick: p.id === id || r.state !== 'play' ? p.pick : undefined,
+        ms: p.id === id || r.state !== 'play' ? p.ms : undefined,
+      })),
+    }
+  )
+}
 export function run(db, key, b, now = Date.now()) {
   let { users: U, rooms: R } = db,
     op = b.op || 'sync',
-    day = Math.floor(
-      Date.parse(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Cairo' }).format(now)) / 86400000,
-    )
+    day = dayNumber(now)
   let u = Object.values(U).find((x) => x.key === key),
     dirty = op !== 'sync'
   if (!u) {
@@ -478,39 +520,8 @@ export function run(db, key, b, now = Date.now()) {
       }
     }
   }
-  const pub = (x) => ({
-    id: x.id,
-    name: x.name,
-    handle: x.handle,
-    points: x.points,
-    best: x.best || 0,
-    streak: x.completed >= day - 1 ? x.streak : 0,
-    good: x.good,
-    total: x.total,
-    wins: x.wins,
-    games: x.games,
-    online: now - x.last < 45000,
-    daily: x.daily?.day === day && x.daily.trio && x.daily.n === 3 ? x.daily.score : null,
-  })
-  let view = r && {
-    ...r,
-    uid: undefined,
-    deck: undefined,
-    q:
-      r.q &&
-      (r.state === 'play' && now < r.start
-        ? { type: Q[r.q.i][1], waiting: true }
-        : detail(r.q, r.state !== 'play')),
-    seats: r.seats.map((p) => ({
-      ...p,
-      online: !p.departed && (p.bot || now - U[p.id]?.last < 35000),
-      delay: undefined,
-      smart: undefined,
-      streak: U[p.id] ? pub(U[p.id]).streak : 0,
-      answered: p.pick != null,
-      pick: p.id === id || r.state !== 'play' ? p.pick : undefined,
-    })),
-  }
+  const pub = (x) => publicPlayer(x, now, day)
+  const view = roomView(r, U, id, now, day)
   return {
     dirty,
     data: {

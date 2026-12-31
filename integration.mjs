@@ -126,13 +126,69 @@ try {
   const q = (await a.go()).room.q
   assert.equal(q.options.length, 4)
   assert.equal(q.correct, undefined)
-  await a.go('pick', pick)
-  await a.go('pick', pick, 400)
-  const sync = await b.go()
-  assert.equal(sync.room.seats[0].pick, undefined)
-  assert.equal(sync.room.seats[0].answered, true)
-  await b.go('pick', pick)
-  assert.equal((await a.go()).room.state, 'reveal')
+  // An authenticated room stream carries the state itself, without requiring sync.
+  const liveController = new AbortController()
+  const liveResponse = await fetch(url + '/events?live=1', {
+    headers: { cookie: b.cookie },
+    signal: liveController.signal,
+  })
+  const liveReader = liveResponse.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  const waitRoom = async (predicate) => {
+    for (;;) {
+      const idx = buffer.indexOf('\n\n')
+      if (idx >= 0) {
+        const packet = buffer.slice(0, idx)
+        buffer = buffer.slice(idx + 2)
+        if (!packet.startsWith('event: room\n')) continue
+        const update = JSON.parse(packet.slice(packet.indexOf('data: ') + 6))
+        if (predicate(update)) return update
+      } else {
+        const part = await Promise.race([
+          liveReader.read(),
+          pause(2500).then(() => {
+            throw Error('live room frame timeout')
+          }),
+        ])
+        assert(!part.done)
+        buffer += decoder.decode(part.value, { stream: true })
+      }
+    }
+  }
+  try {
+    assert.equal((await fetch(url + '/events?live=1')).status, 401)
+    await visitor.go('roomSync', { guest: true }, 403)
+    const before = await b.go('roomSync', { player: bid })
+    const t = performance.now()
+    const received = waitRoom((frame) => frame.room.seats.find((p) => p.id === uid)?.answered)
+    await a.go('pick', pick)
+    const frame = await received
+    assert.equal(frame.room.seats.find((p) => p.id === uid).pick, undefined)
+    assert.equal(frame.room.seats.find((p) => p.id === uid).ms, undefined)
+    assert.equal(frame.room.q.correct, undefined)
+    assert.equal(frame.room.deck, undefined)
+    assert.equal(frame.user.id, bid)
+    assert(!('board' in frame) && !('log' in frame))
+    assert(frame.wire.revision > before.wire.revision)
+    console.log(
+      'Direct private room frame, local answer-to-event:',
+      Math.round(performance.now() - t),
+      'ms',
+    )
+    await a.go('pick', pick, 400)
+    const sync = await b.go('roomSync', { player: bid })
+    assert.equal(sync.room.seats.find((p) => p.id === uid).pick, undefined)
+    assert.equal(sync.room.seats.find((p) => p.id === uid).answered, true)
+    assert(sync.wire.revision > frame.wire.revision)
+    await b.go('pick', pick)
+    const reveal = await waitRoom((f) => f.room.state === 'reveal')
+    assert(reveal.wire.revision > frame.wire.revision)
+    assert(Number.isInteger(reveal.room.q.correct))
+    assert.equal((await a.go()).room.state, 'reveal')
+  } finally {
+    liveController.abort()
+  }
   const theme = { scene: 2, palette: 4, opacity: 80, carving: 8 }
   await a.go('appearance', theme)
   await stop()

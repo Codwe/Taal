@@ -72,6 +72,12 @@ function Person({ p }) {
 }
 export default function Game({ refresh }) {
   const [draft, edit] = useState(null)
+  const [introDone, setIntroDone] = useState(false)
+  const [pendingPick, setPendingPick] = useState(null)
+  useEffect(() => {
+    const t = setTimeout(() => setIntroDone(true), 500)
+    return () => clearTimeout(t)
+  }, [])
   const [data, set] = useState(null),
     [menu, M] = useState(''),
     [page, P] = useState(''),
@@ -169,6 +175,58 @@ export default function Game({ refresh }) {
   const player = useRef(null),
     live = useRef(null),
     retry = useRef(false)
+  const newestFrame = useRef(null),
+    fastRequest = useRef(false),
+    lastPush = useRef(0)
+  function newer(a, b) {
+    return a?.epoch === b?.epoch && a?.revision > b?.revision
+  }
+  function applyRoomFrame(d, pushed = false) {
+    if (!d?.wire || d.user?.id !== player.current) return
+    const saved = newestFrame.current
+    if (!saved || d.wire.epoch !== saved.wire?.epoch || !d.room || d.room.code !== live.current?.code) {
+      call()
+      return
+    }
+    if (!newer(d.wire, saved.wire)) return
+    if (pushed) lastPush.current = Date.now()
+    const old = live.current
+    if (old.state === 'lobby' && d.room.state === 'play') open('')
+    newestFrame.current = d
+    live.current = d.room
+    set((prev) =>
+      !prev || prev.room?.code !== d.room.code
+        ? prev
+        : {
+            ...prev,
+            room: d.room,
+            user: d.user,
+            wire: d.wire,
+          },
+    )
+    if (old.state !== d.room.state && ['reveal', 'done'].includes(d.room.state)) call()
+  }
+  async function checkRoom() {
+    if (fastRequest.current || !live.current || !player.current) return
+    fastRequest.current = true
+    try {
+      const res = await fetch('/api', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'roomSync', player: player.current }),
+        signal: AbortSignal.timeout(2500),
+      })
+      if (res.status === 401) {
+        call()
+        return
+      }
+      if (!res.ok) return
+      applyRoomFrame(await res.json())
+    } catch {
+    } finally {
+      fastRequest.current = false
+    }
+  }
   function msg(t) {
     E(t)
     clearTimeout(toast.current)
@@ -260,6 +318,14 @@ export default function Game({ refresh }) {
           K(JSON.parse(localStorage['taalBook.' + d.user.id] || '[]'))
         } catch {}
       }
+      // A direct room update can arrive while a full request is in flight.
+      const saved = newestFrame.current
+      if (saved && d.room?.code === saved.room?.code && newer(saved.wire, d.wire)) {
+        d.room = saved.room
+        d.user = saved.user
+        d.wire = saved.wire
+      }
+      if (d.wire) newestFrame.current = d
       if (
         d.room?.code !== live.current?.code ||
         (d.room?.state !== live.current?.state &&
@@ -274,6 +340,7 @@ export default function Game({ refresh }) {
       N(Date.now() + offset.current)
       set((prev) => ({ ...d, verse: d.verse || prev?.verse }))
       down(false)
+      if (!data) E('')
       done?.(d)
     } catch {
       if (i === seq.current) {
@@ -315,10 +382,26 @@ export default function Game({ refresh }) {
       clearTimeout(timer)
       timer = setTimeout(() => call(), 28)
     }
-    const stream = new EventSource('/events')
-    stream.onopen = soon
+    const stream = new EventSource('/events?live=1')
+    stream.addEventListener('room', (e) => {
+      try {
+        applyRoomFrame(JSON.parse(e.data), true)
+      } catch {
+        soon()
+      }
+    })
+    stream.addEventListener('pulse', () => {
+      lastPush.current = Date.now()
+    })
+    stream.onopen = () => {
+      lastPush.current = 0
+      soon()
+    }
     stream.onmessage = soon
-    stream.onerror = soon
+    stream.onerror = () => {
+      lastPush.current = 0
+      soon()
+    }
     window.addEventListener('online', soon)
     document.addEventListener('visibilitychange', soon)
     return () => {
@@ -329,6 +412,19 @@ export default function Game({ refresh }) {
     }
   }, [u?.id])
   useEffect(() => {
+    if (guest || !r || r.state === 'done') return
+    let disposed = false
+    const fallback = () => {
+      if (!disposed && Date.now() - lastPush.current > 2000) checkRoom()
+    }
+    fallback()
+    const t = setInterval(fallback, 550)
+    return () => {
+      disposed = true
+      clearInterval(t)
+    }
+  }, [guest, r?.code, r?.state, u?.id])
+  useEffect(() => {
     if (!u || (guest && !(s?.deadline && page === 'solo'))) return
     const t = setInterval(
       () => call(),
@@ -336,7 +432,7 @@ export default function Game({ refresh }) {
         ? 2200
         : r
           ? r.state === 'play' || r.state === 'reveal'
-            ? 2200
+            ? 6500
             : 5500
           : s?.deadline && page === 'solo'
             ? 1200
@@ -385,10 +481,10 @@ export default function Game({ refresh }) {
     } catch {}
   }
 
-  if (!data)
+  if (!data || !introDone)
     return (
-      <main className="loading">
-        <h1>تعال</h1>
+      <main className={'loading' + (prefs['تقليل الحركة'] ? ' still' : '')}>
+        <h1>تَعَال</h1>
         {!error && <p role="status">جارٍ الاتصال بالسيرفر…</p>}
         {error && (
           <>
@@ -511,10 +607,17 @@ export default function Game({ refresh }) {
   }
   let q = r?.q || feedback || s?.q,
     show = r ? r.state === 'reveal' : !!feedback,
-    pick = r ? me?.pick : selected
+    pick = r
+      ? (me?.pick ?? (pendingPick && pendingPick.key === r.questionKey ? pendingPick.index : null))
+      : selected
   function quiz() {
     let allowed = r
-      ? r.state === 'play' && r.eligible.includes(u.id) && !me.answered && now >= r.start && now < r.end
+      ? r.state === 'play' &&
+        r.eligible.includes(u.id) &&
+        !me.answered &&
+        pendingPick?.key !== r.questionKey &&
+        now >= r.start &&
+        now < r.end
       : !feedback
     return (
       <section className="panel quiz" key={r?.index ?? s.n - Number(!!feedback)}>
@@ -552,7 +655,9 @@ export default function Game({ refresh }) {
                         ? 'دور ' + r.seats.find((x) => x.id === r.turn)?.name
                         : me.answered
                           ? 'تم تسجيل إجابتك'
-                          : 'اختر الإجابة') +
+                          : pendingPick?.key === r.questionKey
+                            ? 'جارٍ إرسال إجابتك…'
+                            : 'اختر الإجابة') +
                     ' • ' +
                     Math.max(0, Math.ceil((r.end - now) / 1000)) +
                     ' ث'}
@@ -571,7 +676,9 @@ export default function Game({ refresh }) {
                   className={
                     show && q.correct === i ? 'yes' : pick === i ? (show ? 'no' : 'active') : ''
                   }
-                  onClick={() =>
+                  onClick={() => {
+                    if (lock.current) return
+                    if (r) setPendingPick({ key: r.questionKey, index: i })
                     call(
                       'pick',
                       {
@@ -595,8 +702,8 @@ export default function Game({ refresh }) {
                           F(d.feedback)
                         }
                       },
-                    )
-                  }
+                    ).finally(() => setPendingPick(null))
+                  }}
                 >
                   {a}
                 </button>
