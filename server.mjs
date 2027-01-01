@@ -356,6 +356,15 @@ async function game(who, b) {
   const prior = world.rooms[u.room],
     before = players(prior),
     stamp = prior && JSON.stringify(prior)
+  // Late speed clicks are expected. Refuse them before any mutation or database reload.
+  if (
+    op === 'pick' &&
+    b.room &&
+    prior?.mode === 'speed' &&
+    (prior.state !== 'play' || prior.questionKey !== b.questionKey || prior.index !== b.index)
+  ) {
+    denied('انتهى السؤال', 409)
+  }
   const changed = op !== 'sync' && op !== 'visit'
   if (
     ['invite', 'leave', 'ready', 'bot', 'remove', 'config', 'start', 'replay'].includes(op) &&

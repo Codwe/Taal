@@ -22,7 +22,7 @@ function settings(b, previous = {}) {
   check(Number.isInteger(seconds) && seconds >= 5 && seconds <= 120, 'وقت السؤال من 5 إلى 120 ثانية')
   check(Number.isInteger(limit) && limit >= 3 && limit <= 200, 'اختر من 3 إلى 200 سؤال')
   check(typeof penalty === 'boolean')
-  return { mode, limit, topic, seconds, penalty: mode !== 'cup' && penalty }
+  return { mode, limit, topic, seconds, penalty: mode === 'normal' && penalty }
 }
 const competitive = Q.map((_, i) => i).filter((i) => {
   if (i >= base.length && i < base.length + hard.length) return false
@@ -110,7 +110,7 @@ function begin(r, now) {
   r.questionKey = randomUUID()
   r.index++
   r.state = 'play'
-  r.start = now + 1200
+  r.start = now + (r.mode === 'speed' && r.index > 1 ? 0 : 1200)
   r.end = r.start + (r.seconds || 20) * 1000
   if (!r.deck?.length) r.deck = drawDeck(r)
   r.q = ask(r.deck.pop())
@@ -139,8 +139,20 @@ export function tick(r, U, now) {
   let a = r.seats.filter((p) => r.eligible.includes(p.id)),
     correct = detail(r.q, true).correct,
     dirty = false
+  // One input closes a speed question, including a miss. Only the first seat is graded.
+  const speed = r.mode === 'speed'
+  if (speed) {
+    const first = a
+      .filter((p) => p.pick != null || (p.bot && p.delay < r.end - r.start && now >= r.start + p.delay))
+      .sort((x, y) => (x.ms ?? x.delay) - (y.ms ?? y.delay))[0]
+    if (!first && now < r.end) return false
+    if (first) {
+      a = [first]
+      r.eligible = [first.id]
+    }
+  }
   for (let p of a)
-    if (p.bot && p.pick == null && now >= r.start + p.delay) {
+    if (p.bot && p.pick == null && now >= r.start + p.delay && (!speed || p.delay < r.end - r.start)) {
       p.pick = p.smart ? correct : (correct + 1) % 4
       p.ms = p.delay
       dirty = true
@@ -150,7 +162,7 @@ export function tick(r, U, now) {
   r.idle = a.some((p) => !p.bot && p.pick != null) ? 0 : (r.idle || 0) + 1
   r.note = ''
   r.state = 'reveal'
-  r.next = now + 4500
+  r.next = now + (speed ? 2000 : 4500)
   for (let p of a) {
     let u = U[p.id]
     if (u) {
@@ -160,9 +172,9 @@ export function tick(r, U, now) {
     }
     p.delta = 0
     if (p.pick === correct) p.hit++
-    else if (p.pick != null && r.penalty && r.mode !== 'cup') {
-      p.delta = -1
-      p.score--
+    else if (p.pick != null && (speed || (r.mode === 'normal' && r.penalty))) {
+      p.delta = speed ? -2 : -1
+      p.score += p.delta
     }
   }
   if (r.mode === 'speed' || r.final) {
@@ -172,6 +184,8 @@ export function tick(r, U, now) {
       right[0].delta = 1
       r.note = 'الأسرع • ' + right[0].name + ' في ' + (right[0].ms / 1000).toFixed(2) + ' ث'
       if (r.final) r.winners = [right[0].id]
+    } else if (speed) {
+      r.note = a[0]?.pick != null ? 'أجاب ' + a[0].name + ' أولًا • إجابة خاطئة' : 'انتهى الوقت'
     } else r.note = 'لا إجابات صحيحة'
   } else
     for (let p of right) {

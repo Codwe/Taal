@@ -30,7 +30,7 @@ for (let mode of ['cup', 'speed', 'normal']) {
     let x = r.q.opts.indexOf(allQuestions[r.q.i][6])
     for (let [i, p] of users.entries()) {
       let id = go(p).user.id
-      if (r.eligible.includes(id)) {
+      if (r.state === 'play' && r.eligible.includes(id)) {
         now += 20
         go(p, 'pick', {
           room: code,
@@ -247,7 +247,7 @@ for (const topic of ['grammar', 'word', 'meaning', 'all']) {
     const item = act(turn, 'sync').room.q
     assert.equal(item.correct, undefined)
     types.add(item.type)
-    if (j === 2 && topic === "all") assert.equal(types.size, 3)
+    if (j === 2 && topic === 'all') assert.equal(types.size, 3)
     if (j < 60) {
       assert(!seen.has(item.id))
       seen.add(item.id)
@@ -281,3 +281,78 @@ for (const topic of ['grammar', 'word', 'meaning', 'all']) {
   assert.equal(replay.seconds, 7)
 }
 console.log('Topic filtering, turn gating, 800 questions, penalty, timers and replay PASS')
+
+// Speed accepts exactly one answer, tracks only that player's attempt and leaves cup finals alone.
+for (const penalty of [false, true]) {
+  const db = { users: {}, rooms: {} }
+  let now = Date.now()
+  const go = (key, op = 'sync', args = {}) => run(db, key, { op, ...args }, now).data
+  const {
+    room: { code },
+    user: { id },
+  } = go('a', 'create', { mode: 'speed', limit: 3, penalty })
+  const second = go('b', 'join', { code }).user.id
+  go('a', 'ready')
+  go('b', 'ready')
+  go('a', 'start')
+  const r = db.rooms[code]
+  const answer = () => ({
+    room: code,
+    questionKey: r.questionKey,
+    index: r.index,
+    pick: r.q.opts.indexOf(allQuestions[r.q.i][6]),
+  })
+  now = r.start + 10
+  const first = answer()
+  go('a', 'pick', { ...first, pick: (first.pick + 1) % 4 })
+  assert.equal(r.state, 'reveal')
+  assert.deepEqual(r.eligible, [id])
+  assert.equal(r.seats[0].score, -2)
+  assert.equal(r.seats[0].delta, -2)
+  assert.equal(r.seats[1].score, 0)
+  assert.equal(db.users[id].points, 1000)
+  assert.throws(() => go('b', 'pick', first))
+  assert.equal(db.users[second].total, 0)
+  assert.equal(db.users[second].log.length, 0)
+  assert.equal(r.next - now, 2000)
+  now = r.next - 1
+  assert.equal(go('b').room.state, 'reveal')
+  now = r.next
+  assert.equal(go('b').room.index, 2)
+  assert.equal(r.start, now)
+  assert.throws(() => go('b', 'pick', first))
+  const good = answer()
+  go('b', 'pick', good)
+  assert.throws(() => go('a', 'pick', good))
+  assert.equal(r.seats[1].score, 1)
+  assert.equal(r.seats[1].delta, 1)
+  assert.equal(r.next - now, 2000)
+  now = r.next
+  go('a')
+  now = r.end
+  assert.equal(go('a').room.state, 'reveal')
+  assert.deepEqual(
+    r.seats.map((p) => p.score),
+    [-2, 1],
+  )
+  now = r.next
+  assert.deepEqual(go('a').room.winners, [second])
+}
+{
+  const db = { users: {}, rooms: {} }
+  let now = Date.now()
+  const go = (op, args = {}) => run(db, 'a', { op, ...args }, now).data
+  const code = go('create', { mode: 'speed' }).room.code
+  go('bot')
+  go('bot')
+  go('ready')
+  go('start')
+  const r = db.rooms[code]
+  r.seats[1].delay = 2050
+  r.seats[2].delay = 2000
+  now = r.start + 2100
+  assert.equal(go('sync').room.state, 'reveal')
+  assert.deepEqual(r.eligible, [r.seats[2].id])
+  assert.equal(r.seats[1].pick, undefined)
+}
+console.log('First choice closes speed on hits and misses, late clicks, timeout and bot race PASS')

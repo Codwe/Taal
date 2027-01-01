@@ -49,6 +49,10 @@ const client = () => {
         signal: AbortSignal.timeout(5000),
       })
       const d = await res.json()
+      if (Array.isArray(expected)) {
+        assert(expected.includes(res.status), op + ' ' + res.status)
+        return res.status
+      }
       assert.equal(res.status, expected, op + ' ' + (d.error || ''))
       const value = res.headers.get('set-cookie')
       if (value) {
@@ -256,6 +260,40 @@ try {
   await group[8].go('join', { code: room.code }, 400)
   await Promise.all(group.slice(0, 8).map((p) => p.go('ready', { code: room.code, ready: true })))
   assert.equal((await a.go()).room.seats.filter((p) => p.ready).length, 8)
+  await a.go('config', { code: room.code, mode: 'speed', limit: 3 })
+  await Promise.all(group.slice(0, 8).map((p) => p.go('ready', { code: room.code, ready: true })))
+  const race = (await a.go('start', { code: room.code })).room
+  await pause(1280)
+  const results = await Promise.all(
+    group.slice(0, 8).map((p, i) =>
+      p.go(
+        'pick',
+        {
+          room: room.code,
+          questionKey: race.questionKey,
+          index: race.index,
+          pick: i % 4,
+        },
+        [200, 409],
+      ),
+    ),
+  )
+  assert.equal(results.filter((x) => x === 200).length, 1)
+  assert.equal(results.filter((x) => x === 409).length, 7)
+  const revealRace = (await b.go()).room
+  assert.equal(revealRace.state, 'reveal')
+  const firstAnswer = revealRace.seats.find((p) => p.answered)
+  assert.equal(firstAnswer.score, firstAnswer.pick === revealRace.q.correct ? 1 : -2)
+  assert(revealRace.seats.filter((p) => !p.answered).every((p) => p.score === 0))
+  await pause(1050)
+  assert.equal((await b.go()).room.state, 'reveal')
+  await pause(Math.max(0, revealRace.next - Date.now() + 150))
+  const next = (await b.go()).room
+  assert.equal(next.index, 2)
+  assert.equal(next.state, 'play')
+  assert(!next.q.waiting)
+  assert(!next.seats.some((p) => p.answered))
+  console.log('8 simultaneous picks: one accepted, seven rejected, next question open PASS')
   await a.go('leave', { code: room.code })
   assert.notEqual((await b.go()).room.host, uid)
   console.log(

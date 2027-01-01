@@ -27,7 +27,7 @@ const topics = {
 }
 const details = {
   cup: [Trophy, 'تصفية كل جولتين ثم نهائي سرعة'],
-  speed: [Zap, 'نقطة للأسرع بإجابة صحيحة'],
+  speed: [Zap, 'أول اختيار يقفل السؤال. الصح يكسب نقطة والغلط يخصم نقطتين'],
   normal: [Repeat2, 'سؤال لكل لاعب بالدور'],
 }
 function Numbers({ label, unit, value, set, min, max, presets }) {
@@ -106,7 +106,7 @@ export function Setup({ room, busy, submit }) {
           mode,
           seconds: +seconds,
           limit: mode === 'cup' ? 12 : +limit,
-          penalty: mode !== 'cup' && penalty,
+          penalty: mode === 'normal' && penalty,
         })
       }}
     >
@@ -159,10 +159,12 @@ export function Setup({ room, busy, submit }) {
               مع {n} لاعبين ستكتمل الأدوار عند السؤال {Math.ceil(+limit / n) * n}.
             </small>
           )}
-          <label className="penalty">
-            <input type="checkbox" checked={penalty} onChange={(e) => P(e.target.checked)} />
-            خصم نقطة من رصيد المباراة عند الخطأ
-          </label>
+          {mode === 'normal' && (
+            <label className="penalty">
+              <input type="checkbox" checked={penalty} onChange={(e) => P(e.target.checked)} />
+              خصم نقطة من رصيد المباراة عند الخطأ
+            </label>
+          )}
         </>
       )}
       <button className="light" disabled={busy}>
@@ -192,14 +194,14 @@ export function Rules({ room: r, edit }) {
         {r.mode === 'cup'
           ? 'تصفية كل جولتين'
           : (r.mode === 'normal' ? Math.ceil(r.limit / n) * n : r.limit) + ' سؤال'}
-        {r.penalty ? ' · الخطأ يخصم نقطة' : ''}
+        {r.mode === 'speed' ? ' · الخطأ يخصم نقطتين' : r.penalty ? ' · الخطأ يخصم نقطة' : ''}
       </div>
       <small>
         {r.mode === 'cup'
           ? 'يخرج الأقل نقاطًا، وعند التعادل نلعب سؤالًا فاصلًا. النهائي للأسرع بإجابة صحيحة.'
           : r.mode === 'normal'
             ? 'لكل لاعب عدد متساوٍ من الأدوار، ونُكمل الدورة الأخيرة تلقائيًا.'
-            : 'نقطة لصاحب أسرع إجابة صحيحة في كل سؤال.'}
+            : 'أول اختيار يقفل السؤال على الكل. الصح يكسب نقطة، والنتيجة بتظهر لثانيتين.'}
       </small>
     </div>
   )
@@ -291,7 +293,7 @@ function Tile({ p, r, index, me, active }) {
       {judged && (
         <span key={r.questionKey} className="verdict" dir="ltr">
           {right ? <Check size={14} /> : <X size={14} />}
-          {p.delta > 0 ? '+1' : p.delta < 0 ? '−1' : ''}
+          {p.delta > 0 ? '+1' : p.delta < 0 ? '−' + Math.abs(p.delta) : ''}
         </span>
       )}
     </div>

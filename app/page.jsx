@@ -290,7 +290,7 @@ export default function Game({ refresh }) {
         return
       }
       if (d.error) {
-        msg(d.error)
+        if (op !== 'pick' || res.status !== 409 || !args.room) msg(d.error)
         if (op !== 'sync') retry.current = true
         return
       }
@@ -605,9 +605,12 @@ export default function Game({ refresh }) {
   let q = r?.q || feedback || s?.q,
     show = r ? r.state === 'reveal' : !!feedback,
     pick = r
-      ? (me?.pick ?? (pendingPick && pendingPick.key === r.questionKey ? pendingPick.index : null))
+      ? (me?.pick ?? (!show && pendingPick && pendingPick.key === r.questionKey ? pendingPick.index : null))
       : selected
   function quiz() {
+    const speed = r?.mode === 'speed'
+    const revealSpeed = speed && show
+    const firstPick = revealSpeed ? r.seats.find((p) => p.answered)?.pick : undefined
     let allowed = r
       ? r.state === 'play' &&
         r.eligible.includes(u.id) &&
@@ -677,12 +680,29 @@ export default function Game({ refresh }) {
         {(!r || (!q.waiting && now >= r.start)) && (
           <>
             <Poem q={q} />
-            <div className="answers">
+            <div className={speed ? 'answers raceAnswers' : 'answers'}>
               {q.options.map((a, i) => (
                 <button
                   key={i}
                   disabled={!allowed || busy}
-                  className={show && q.correct === i ? 'yes' : pick === i ? (show ? 'no' : 'active') : ''}
+                  className={
+                    revealSpeed
+                      ? (q.correct === i ? 'yes' : 'no') + (i === firstPick ? ' firstPick' : '')
+                      : show && q.correct === i
+                        ? 'yes'
+                        : pick === i
+                          ? show
+                            ? 'no'
+                            : 'active'
+                          : ''
+                  }
+                  aria-label={
+                    revealSpeed
+                      ? a +
+                        (i === q.correct ? '، إجابة صحيحة' : '، إجابة خاطئة') +
+                        (i === firstPick ? '، الاختيار الأول' : '')
+                      : undefined
+                  }
                   onClick={() => {
                     if (lock.current) return
                     if (r) setPendingPick({ key: r.questionKey, index: i })
@@ -711,6 +731,11 @@ export default function Game({ refresh }) {
                   }}
                 >
                   {a}
+                  {revealSpeed && (
+                    <span className="answerSign" aria-hidden="true">
+                      {i === q.correct ? <Check size={17} /> : <X size={17} />}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>

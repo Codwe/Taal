@@ -725,3 +725,84 @@ main:has(.arena) {
     font-size: 14px;
   }
 }
+
+/* Reserve the space before reveal so long Arabic answers never jump. */
+.arena .raceAnswers button {
+  position: relative;
+  padding-inline: 34px;
+}
+.arena .raceAnswers button:is(.yes, .no) {
+  transition:
+    background-color 0.34s ease,
+    border-color 0.32s ease,
+    color 0.25s ease;
+  color: #fff;
+}
+.arena .raceAnswers .yes {
+  background-color: #136548;
+  border-color: #60d59f;
+}
+.arena .raceAnswers .no {
+  background-color: #301217;
+  border-color: #78353d;
+  color: #ffdce0;
+}
+.arena .raceAnswers .firstPick {
+  box-shadow: inset 0 0 0 2px var(--result-edge);
+}
+.raceAnswers .yes {
+  --result-edge: #97ffcc;
+}
+.raceAnswers .no {
+  --result-edge: #ff747e;
+}
+.raceAnswers .answerSign {
+  position: absolute;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  background: var(--result-edge);
+  color: #2a090d;
+  border-radius: 50%;
+  animation: answerStamp 0.42s var(--ease) backwards;
+  pointer-events: none;
+}
+.raceAnswers .yes .answerSign {
+  color: #033725;
+}
+.raceAnswers .answerSign svg {
+  stroke-width: 3;
+}
+.raceAnswers .no .answerSign {
+  animation-delay: 0.07s;
+}
+@keyframes answerStamp {
+  0% {
+    opacity: 0;
+    transform: translateY(5px) rotate(-20deg) scale(0.5);
+  }
+  68% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 740px) {
+  .arena .raceAnswers button {
+    padding-inline: 9px 26px;
+  }
+  .arena .raceAnswers .answerSign {
+    left: 5px;
+    width: 18px;
+    height: 18px;
+  }
+  .raceAnswers .answerSign svg {
+    width: 14px;
+    height: 14px;
+  }
+}
