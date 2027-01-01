@@ -1,31 +1,48 @@
 import http from 'node:http'
-import { DatabaseSync } from 'node:sqlite'
+import { openStorage } from './storage.mjs'
 import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import { readFileSync, mkdirSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join, extname, resolve } from 'node:path'
 import { run, tick, validHandle, GameError, roomView, publicPlayer } from './app/api/engine.js'
 import { gzipSync } from 'node:zlib'
 
 process.umask(0o077)
 const dir = resolve(process.env.DATA_DIR || join(import.meta.dirname, 'data'))
-mkdirSync(dir, { recursive: true })
-const db = new DatabaseSync(join(dir, 'taal.sqlite'))
-db.exec(`PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
-CREATE TABLE IF NOT EXISTS accounts(key TEXT PRIMARY KEY,username TEXT UNIQUE NOT NULL,salt TEXT NOT NULL,hash TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,key TEXT NOT NULL,expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS arena(id INTEGER PRIMARY KEY,state TEXT NOT NULL);`)
-const read = () =>
-  JSON.parse(db.prepare('SELECT state FROM arena WHERE id=1').get()?.state || '{"users":{},"rooms":{}}')
-let world = read()
-const save = db.prepare('INSERT OR REPLACE INTO arena VALUES (1,?)')
+const db = await openStorage(dir).catch((e) => {
+  console.error(
+    'Storage startup failed. Check DATABASE_URL, Session pooler, TLS and import path.',
+    e.code || 'CONFIG',
+  )
+  process.exit(1)
+})
+let tail = Promise.resolve()
+function serial(fn) {
+  const job = tail.then(fn)
+  tail = job.catch(() => {})
+  return job
+}
+const read =
+  db.readWorld ||
+  (() =>
+    JSON.parse(db.prepare('SELECT state FROM arena WHERE id=1').get()?.state || '{"users":{},"rooms":{}}'))
+let world = await read()
+async function restore() {
+  try {
+    world = await read()
+  } catch {
+    console.error('Cannot reload committed data. Restart required.')
+    process.exit(1)
+  }
+}
+const saveWorld =
+  db.saveWorld || ((state) => db.prepare('INSERT OR REPLACE INTO arena VALUES (1,?)').run(state))
 const lookup = db.prepare('SELECT * FROM accounts WHERE username=?')
 const session = db.prepare('SELECT key,expires FROM sessions WHERE token=? AND expires>?')
 const drop = db.prepare('DELETE FROM sessions WHERE token=?')
 const sha = (s) => createHash('sha256').update(s).digest('hex')
 const kdf = promisify(scrypt)
-const derive = (password, salt) =>
-  kdf(password, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 })
+const derive = (password, salt) => kdf(password, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 })
 const origin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null
 const secure = origin?.startsWith('https://')
 const cookie = secure ? '__Host-taal' : 'taal'
@@ -54,14 +71,23 @@ function send(res, data, status = 200) {
   })
   res.end(JSON.stringify(data))
 }
-function identify(req) {
+const active = new Map()
+async function identify(req) {
   const token = sha(
     (req.headers.cookie || '')
       .split(/; */)
       .find((v) => v.startsWith(cookie + '='))
       ?.slice(cookie.length + 1) || '',
   )
-  return { ...session.get(token, Date.now()), token }
+  if (token === sha('')) return { token }
+  const cached = active.get(token)
+  if (cached?.expires > Date.now()) return cached
+  const row = await session.get(token, Date.now())
+  if (!row) return { token }
+  const who = { ...row, token }
+  if (active.size >= 5000) active.delete(active.keys().next().value)
+  active.set(token, who)
+  return who
 }
 function issue(res, token = '') {
   res.setHeader(
@@ -75,23 +101,20 @@ function issue(res, token = '') {
   )
 }
 // An unranked session has its own tiny arena. It cannot reach the shared rooms or rankings.
-db.exec(
-  'CREATE TABLE IF NOT EXISTS visitors (token TEXT PRIMARY KEY, expires INTEGER NOT NULL, state TEXT NOT NULL); CREATE INDEX IF NOT EXISTS visitor_expiry ON visitors(expires)',
-)
 const readVisitor = db.prepare('SELECT state FROM visitors WHERE token=? AND expires>?')
-const writeVisitor = db.prepare('INSERT OR REPLACE INTO visitors VALUES(?,?,?)')
+const writeVisitor = db.prepare(
+  'INSERT INTO visitors(token,expires,state) VALUES(?,?,?) ON CONFLICT(token) DO UPDATE SET expires=excluded.expires,state=excluded.state',
+)
 const pruneVisitors = db.prepare('DELETE FROM visitors WHERE expires<=?')
-pruneVisitors.run(Date.now())
-setInterval(() => pruneVisitors.run(Date.now()), 3600000).unref()
+await pruneVisitors.run(Date.now())
+setInterval(
+  () => serial(() => pruneVisitors.run(Date.now())).catch((e) => console.error('cleanup', e.code)),
+  3600000,
+).unref()
 const visitorCookie = cookie + '-practice'
-function visitor(req, res, b) {
+async function visitor(req, res, b) {
   const ip = (process.env.TRUST_PROXY === '1' && req.headers['x-real-ip']) || req.socket.remoteAddress
-  if (
-    !['visit', 'sync', 'pick', 'solo', 'appearance'].includes(b.op) ||
-    b.room ||
-    b.code ||
-    b.questionKey
-  )
+  if (!['visit', 'sync', 'pick', 'solo', 'appearance'].includes(b.op) || b.room || b.code || b.questionKey)
     denied('سجّل الدخول للعب مع الأصدقاء', 403)
   if (
     b.op === 'solo' &&
@@ -103,7 +126,7 @@ function visitor(req, res, b) {
     .find((k) => k.startsWith(visitorCookie + '='))
     ?.slice(visitorCookie.length + 1)
   const now = Date.now(),
-    saved = previous && readVisitor.get(sha(previous), now)
+    saved = previous && (await readVisitor.get(sha(previous), now))
   if (!saved && b.op !== 'visit') denied('انتهت جلسة الضيف', 401)
   if (!saved) limit('visits:' + ip, 100, 60000)
   const token = saved ? previous : randomBytes(32).toString('hex')
@@ -114,7 +137,7 @@ function visitor(req, res, b) {
   if (b.player && data.user.id !== b.player) denied('تغيّرت الجلسة', 401)
   if (dirty || b.op === 'visit') {
     const lifetime = 30 * 86400
-    writeVisitor.run(id, now + lifetime * 1000, JSON.stringify(solo))
+    await writeVisitor.run(id, now + lifetime * 1000, JSON.stringify(solo))
     if (b.op === 'visit')
       res.setHeader(
         'Set-Cookie',
@@ -133,15 +156,18 @@ function visitor(req, res, b) {
   return send(res, { ...data, guest: true })
 }
 
-function transaction(fn) {
-  db.exec('BEGIN IMMEDIATE')
+async function transaction(fn) {
+  await db.exec('BEGIN IMMEDIATE')
   try {
-    const value = fn()
-    db.exec('COMMIT')
+    const value = await fn()
+    await db.exec('COMMIT')
     return value
   } catch (err) {
-    db.exec('ROLLBACK')
-    world = read()
+    try {
+      await db.exec('ROLLBACK')
+    } finally {
+      await restore()
+    }
     throw err
   }
 }
@@ -158,7 +184,7 @@ async function auth(b, res, ip, old) {
   )
     denied('اسم المستخدم من 3 إلى 18 حرفًا عربيًا أو إنجليزيًا أو رقمًا أو _ وكلمة المرور من 8 إلى 128 حرفًا')
   if (deriving >= 4) denied('السيرفر مشغول، جرّب بعد لحظات', 503)
-  const account = lookup.get(name),
+  const account = await serial(() => lookup.get(name)),
     salt = account?.salt || randomBytes(16).toString('hex')
   let derived
   deriving++
@@ -168,33 +194,38 @@ async function auth(b, res, ip, old) {
     deriving--
   }
   const token = randomBytes(32).toString('hex')
-  transaction(() => {
-    let key
-    if (b.op === 'register') {
-      if (lookup.get(name)) denied('اسم المستخدم محجوز', 409)
-      key = randomUUID()
-      db.prepare('INSERT INTO accounts VALUES(?,?,?,?)').run(key, name, salt, derived.toString('hex'))
-      run(world, key, {})
-      const u = userFor(key)
-      u.name = name
-      u.handle = name
-      if (b.theme && typeof b.theme === 'object') {
-        const { scene, palette, opacity, carving } = b.theme
-        run(world, key, { op: 'appearance', scene, palette, opacity, carving })
+  await serial(() =>
+    transaction(async () => {
+      let key
+      if (b.op === 'register') {
+        if (await lookup.get(name)) denied('اسم المستخدم محجوز', 409)
+        key = randomUUID()
+        await db.prepare('INSERT INTO accounts VALUES(?,?,?,?)').run(key, name, salt, derived.toString('hex'))
+        run(world, key, {})
+        const u = userFor(key)
+        u.name = name
+        u.handle = name
+        if (b.theme && typeof b.theme === 'object') {
+          const { scene, palette, opacity, carving } = b.theme
+          run(world, key, { op: 'appearance', scene, palette, opacity, carving })
+        }
+        await saveWorld(JSON.stringify(world))
+      } else {
+        if (
+          !account ||
+          !timingSafeEqual(Buffer.from(account.hash, 'hex'), derived) ||
+          (await lookup.get(name))?.key !== account.key
+        )
+          denied('اسم المستخدم أو كلمة المرور غير صحيحة', 401)
+        key = account.key
       }
-      save.run(JSON.stringify(world))
-    } else {
-      if (
-        !account ||
-        !timingSafeEqual(Buffer.from(account.hash, 'hex'), derived) ||
-        lookup.get(name)?.key !== account.key
-      )
-        denied('اسم المستخدم أو كلمة المرور غير صحيحة', 401)
-      key = account.key
-    }
-    if (old.key) drop.run(old.token)
-    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sha(token), key, Date.now() + age * 1000)
-  })
+      if (old.key) {
+        await drop.run(old.token)
+        active.delete(old.token)
+      }
+      await db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sha(token), key, Date.now() + age * 1000)
+    }),
+  )
   if (old.key) closeStreams(old.token)
   issue(res, token)
   send(res, { ok: true })
@@ -263,7 +294,7 @@ const ops = new Set(
     ' ',
   ),
 )
-function game(who, b) {
+async function game(who, b) {
   const op = b.op
   if (!ops.has(op)) denied('طلب غير معروف')
   if (
@@ -291,19 +322,20 @@ function game(who, b) {
     denied('تغيّرت الغرفة، حدّث الصفحة')
   if (op === 'start' && prior.seats.some((p) => !p.bot && Date.now() - world.users[p.id].last > 35000))
     denied('انتظر عودة اللاعبين غير المتصلين')
-  const execute = () => {
+  const execute = async () => {
     const result = run(world, who.key, b)
     const after = world.rooms[u.room],
       roomChanged = stamp !== (after && JSON.stringify(after))
-    if (op === 'profile') db.prepare('UPDATE accounts SET username=? WHERE key=?').run(u.handle, who.key)
-    if (changed || roomChanged || result.dirty) save.run(JSON.stringify(world))
+    if (op === 'profile')
+      await db.prepare('UPDATE accounts SET username=? WHERE key=?').run(u.handle, who.key)
+    if (changed || roomChanged || result.dirty) await saveWorld(JSON.stringify(world))
     return { data: result.data, roomChanged, after }
   }
   let value
   try {
-    value = changed ? transaction(execute) : execute()
+    value = op === 'profile' ? await transaction(execute) : await execute()
   } catch (err) {
-    if (!changed) world = read()
+    if (op !== 'profile') await restore()
     throw err
   }
   if (value.roomChanged || changed) {
@@ -311,9 +343,8 @@ function game(who, b) {
     if (['invite', 'accept', 'decline', 'remove'].includes(op)) ids.push(b.id)
     if (op === 'add')
       ids.push(
-        Object.values(world.users).find(
-          (p) => p.handle === b.handle.trim().toLowerCase().replace(/^@/, ''),
-        )?.id,
+        Object.values(world.users).find((p) => p.handle === b.handle.trim().toLowerCase().replace(/^@/, ''))
+          ?.id,
       )
     if (['join', 'create', 'leave', 'start', 'profile', 'replay'].includes(op)) ids.push(...u.friends)
     if (value.roomChanged) {
@@ -332,7 +363,17 @@ function game(who, b) {
 }
 // One authoritative clock per room. No browser drives the match.
 const opened = new Map()
+let ticking = false
 setInterval(() => {
+  if (ticking || !Object.keys(world.rooms).length) return
+  ticking = true
+  serial(clock)
+    .catch((e) => console.error('clock', e.code))
+    .finally(() => {
+      ticking = false
+    })
+}, 100).unref()
+async function clock() {
   const now = Date.now(),
     updates = new Set()
   let dirty = false
@@ -362,13 +403,13 @@ setInterval(() => {
         ids.forEach((i) => updates.add(i))
       }
     }
-    if (dirty) save.run(JSON.stringify(world))
+    if (dirty) await saveWorld(JSON.stringify(world))
     if (updates.size) notify(updates, true)
   } catch (e) {
-    console.error('clock:', e.message)
-    world = read()
+    console.error('clock:', e.code)
+    await restore()
   }
-}, 100).unref()
+}
 setInterval(() => {
   for (const list of streams.values()) {
     const client = list.values().next().value
@@ -383,7 +424,10 @@ setInterval(() => {
 }, 1000).unref()
 setInterval(() => {
   const now = Date.now()
-  db.prepare('DELETE FROM sessions WHERE expires<=?').run(now)
+  serial(() => db.prepare('DELETE FROM sessions WHERE expires<=?').run(now)).catch((e) =>
+    console.error('cleanup', e.code),
+  )
+  for (const [token, c] of active) if (c.expires <= now) active.delete(token)
   for (const [k, v] of limits) if (v.end <= now) limits.delete(k)
   for (const list of streams.values())
     for (const c of list)
@@ -442,10 +486,14 @@ const server = http.createServer(async (req, res) => {
         (req.headers.origin && req.headers.origin !== (origin || 'http://' + req.headers.host))
       )
         denied('مصدر الطلب غير صحيح', 403)
-      const who = identify(req)
+
       if (path === '/events' && req.method === 'GET') {
-        if (!who.key) denied('سجّل الدخول', 401)
-        return events(res, who, new URL(req.url, 'http://local').searchParams.get('live') === '1')
+        return await serial(async () => {
+          const who = await identify(req)
+          if (res.destroyed) return
+          if (!who.key) denied('سجّل الدخول', 401)
+          return events(res, who, new URL(req.url, 'http://local').searchParams.get('live') === '1')
+        })
       }
       if (req.method !== 'POST' || req.headers['content-type']?.split(';')[0] !== 'application/json')
         denied('طلب غير صالح', 415)
@@ -455,24 +503,28 @@ const server = http.createServer(async (req, res) => {
           b,
           res,
           (process.env.TRUST_PROXY === '1' && req.headers['x-real-ip']) || req.socket.remoteAddress,
-          who,
+          await serial(() => identify(req)),
         )
-      if (!who.key && (b.op === 'visit' || b.guest === true)) return visitor(req, res, b)
-      if (!who.key || b.guest === true) denied('سجّل الدخول', 401)
-      if (b.op === 'logout') {
-        drop.run(who.token)
-        closeStreams(who.token)
-        issue(res)
-        return send(res, { ok: true })
-      }
-      if (!session.get(who.token, Date.now())) denied('سجّل الدخول', 401)
-      if (b.op === 'roomSync') {
-        limit('room-sync:' + who.key, 100, 10000)
-        const u = userFor(who.key)
-        if (!u || (b.player && u.id !== b.player)) denied('سجّل الدخول من جديد', 401)
-        return send(res, roomFrame(u))
-      }
-      return send(res, game(who, b))
+      return await serial(async () => {
+        const who = await identify(req)
+        if (!who.key && (b.op === 'visit' || b.guest === true)) return visitor(req, res, b)
+        if (!who.key || b.guest === true) denied('سجّل الدخول', 401)
+        if (b.op === 'logout') {
+          await drop.run(who.token)
+          active.delete(who.token)
+          closeStreams(who.token)
+          issue(res)
+          return send(res, { ok: true })
+        }
+
+        if (b.op === 'roomSync') {
+          limit('room-sync:' + who.key, 100, 10000)
+          const u = userFor(who.key)
+          if (!u || (b.player && u.id !== b.player)) denied('سجّل الدخول من جديد', 401)
+          return send(res, roomFrame(u))
+        }
+        return send(res, await game(who, b))
+      })
     }
     const f = files.get(path === '/' ? '/index.html' : path)
     if (!f || !['GET', 'HEAD'].includes(req.method)) return send(res, { error: 'غير موجود' }, 404)
@@ -487,7 +539,7 @@ const server = http.createServer(async (req, res) => {
       res.end(f.gzip)
     } else res.end(f.body)
   } catch (e) {
-    if (!(e instanceof GameError)) console.error(e.message)
+    if (!(e instanceof GameError)) console.error('API error', e.code)
     if (!res.headersSent)
       send(
         res,

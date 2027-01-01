@@ -7,12 +7,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
+const target = process.env.TEST_DATABASE_URL || ''
+if (target && !/^postgres:\/\/postgres@127\.0\.0\.1:\d+\/taal_test$/.test(target))
+  throw Error('Disposable local database only')
 const dir = mkdtempSync(join(tmpdir(), 'taal-test-'))
 let child, url
-async function start() {
+async function start(database = target) {
   child = spawn(process.execPath, ['server.mjs'], {
     stdio: ['ignore', 'pipe', 'inherit'],
-    env: { ...process.env, PORT: '0', HOST: '127.0.0.1', PUBLIC_ORIGIN: '', DATA_DIR: dir },
+    env: {
+      ...process.env,
+      DATABASE_URL: database,
+      TAAL_STORAGE: 'sqlite',
+      TAAL_IMPORT_SQLITE: '',
+      PORT: '0',
+      HOST: '127.0.0.1',
+      PUBLIC_ORIGIN: '',
+      DATA_DIR: dir,
+    },
   })
   const [line] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(6000) })
   url = 'http://127.0.0.1:' + line.toString().match(/port (\d+)/)[1]
@@ -48,7 +60,7 @@ const client = () => {
   }
 }
 try {
-  await start()
+  await start(process.env.TEST_MIGRATE === '1' ? '' : target)
   // Guest sessions cannot mutate accounts, reach the arena or appear on the board.
   const visitor = client()
   const welcome = await visitor.go('visit')
@@ -171,11 +183,7 @@ try {
     assert.equal(frame.user.id, bid)
     assert(!('board' in frame) && !('log' in frame))
     assert(frame.wire.revision > before.wire.revision)
-    console.log(
-      'Direct private room frame, local answer-to-event:',
-      Math.round(performance.now() - t),
-      'ms',
-    )
+    console.log('Direct private room frame, local answer-to-event:', Math.round(performance.now() - t), 'ms')
     await a.go('pick', pick, 400)
     const sync = await b.go('roomSync', { player: bid })
     assert.equal(sync.room.seats.find((p) => p.id === uid).pick, undefined)
@@ -192,12 +200,14 @@ try {
   const theme = { scene: 2, palette: 4, opacity: 80, carving: 8 }
   await a.go('appearance', theme)
   await stop()
-  const db = new DatabaseSync(join(dir, 'taal.sqlite'), { readOnly: true })
-  const rows = db.prepare('SELECT * FROM accounts').all()
-  assert.notEqual(rows[0].salt, rows[1].salt)
-  assert.notEqual(rows[0].hash, rows[1].hash)
-  assert(!JSON.stringify(rows).includes(password))
-  db.close()
+  if (!target || process.env.TEST_MIGRATE === '1') {
+    const db = new DatabaseSync(join(dir, 'taal.sqlite'), { readOnly: true })
+    const rows = db.prepare('SELECT * FROM accounts').all()
+    assert.notEqual(rows[0].salt, rows[1].salt)
+    assert.notEqual(rows[0].hash, rows[1].hash)
+    assert(!JSON.stringify(rows).includes(password))
+    db.close()
+  }
   await start()
   assert.deepEqual((await a.go()).appearance, theme)
   assert.equal((await b.go()).room.code, code)
@@ -209,9 +219,13 @@ try {
   await b.go('login', B, 401)
   await b.go('login', { ...B, username: 'changed' })
   assert.equal((await b.go()).user.id, bid)
+  await stop()
+  await start()
+  assert.equal((await b.go()).user.id, bid)
+  assert.equal((await b.go()).user.handle, 'changed')
+  assert.equal((await visitor.go('visit')).user.streak, 1)
   const group = [a, b, ...Array.from({ length: 7 }, () => client())]
-  for (const [i, p] of group.slice(2).entries())
-    await p.go('register', { username: 'extra' + i, password })
+  for (const [i, p] of group.slice(2).entries()) await p.go('register', { username: 'extra' + i, password })
   const room = (await a.go('create')).room
   await Promise.all(group.slice(1, 8).map((p) => p.go('join', { code: room.code })))
   await group[8].go('join', { code: room.code }, 400)
