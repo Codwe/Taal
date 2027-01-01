@@ -28,7 +28,7 @@ import {
   NotebookPen,
   BookMarked,
 } from 'lucide-react'
-const modes = { cup: 'البطولة', speed: 'السرعة', normal: 'بالتناوب' }
+import { Setup, Rules, Arena, Chat, modes } from './Match'
 function Poem({ q }) {
   return (
     <>
@@ -134,8 +134,7 @@ export default function Game({ refresh }) {
         if (action === 'auth') askLogin('حسابي')
       })
     }
-    if (preview && JSON.stringify(preview) !== JSON.stringify(savedTheme))
-      call('appearance', preview, finish)
+    if (preview && JSON.stringify(preview) !== JSON.stringify(savedTheme)) call('appearance', preview, finish)
     else finish()
   }
   function login(reason) {
@@ -236,6 +235,7 @@ export default function Game({ refresh }) {
     if (
       guest &&
       [
+        'إنشاء غرفة',
         'انضمام إلى غرفة',
         'الأصدقاء',
         'إحصائيات الأصدقاء',
@@ -328,9 +328,7 @@ export default function Game({ refresh }) {
       if (d.wire) newestFrame.current = d
       if (
         d.room?.code !== live.current?.code ||
-        (d.room?.state !== live.current?.state &&
-          d.room?.state === 'play' &&
-          live.current?.state === 'lobby')
+        (d.room?.state !== live.current?.state && d.room?.state === 'play' && live.current?.state === 'lobby')
       ) {
         if (d.room?.code !== live.current?.code) hide(false)
         open('')
@@ -393,7 +391,11 @@ export default function Game({ refresh }) {
     stream.addEventListener('pulse', () => {
       lastPush.current = Date.now()
     })
+    stream.addEventListener('chat', (e) => {
+      window.dispatchEvent(new CustomEvent('taal-chat', { detail: JSON.parse(e.data) }))
+    })
     stream.onopen = () => {
+      window.dispatchEvent(new Event('taal-connected'))
       lastPush.current = 0
       soon()
     }
@@ -553,13 +555,8 @@ export default function Game({ refresh }) {
           >
             <Person p={p} />
           </button>
-          {r?.state === 'lobby' &&
-          r.seats.length < 8 &&
-          !p.busy &&
-          !r.seats.some((a) => a.id === p.id) ? (
-            <button
-              onClick={() => call('invite', { id: p.id }, () => msg('تم إرسال الدعوة إلى ' + p.name))}
-            >
+          {r?.state === 'lobby' && r.seats.length < 8 && !p.busy && !r.seats.some((a) => a.id === p.id) ? (
+            <button onClick={() => call('invite', { id: p.id }, () => msg('تم إرسال الدعوة إلى ' + p.name))}>
               دعوة
             </button>
           ) : !r && p.room ? (
@@ -620,7 +617,7 @@ export default function Game({ refresh }) {
         now < r.end
       : !feedback
     return (
-      <section className="panel quiz" key={r?.index ?? s.n - Number(!!feedback)}>
+      <section className={r ? 'panel quiz glass' : 'panel quiz'} key={r?.index ?? s.n - Number(!!feedback)}>
         <div className="row">
           <b>
             {r
@@ -633,17 +630,29 @@ export default function Game({ refresh }) {
             · {q.type}
           </b>
           <span>
-            {r
-              ? 'السؤال ' + r.index + (r.mode === 'cup' ? '' : ' / ' + r.limit)
-              : 'السؤال ' +
-                ((s.type === 'daily' ? daily.n : s.n) + (feedback ? 0 : 1)) +
-                ' / ' +
-                (s.type === 'daily' ? 3 : s.count)}
+            {r ? (
+              <>
+                السؤال{' '}
+                <bdi dir="ltr">
+                  {r.index}
+                  {r.mode === 'cup' ? '' : ' / ' + r.limit}
+                </bdi>
+              </>
+            ) : (
+              'السؤال ' +
+              ((s.type === 'daily' ? daily.n : s.n) + (feedback ? 0 : 1)) +
+              ' / ' +
+              (s.type === 'daily' ? 3 : s.count)
+            )}
           </span>
         </div>
         {r && (
           <>
-            <progress max="20000" value={Math.max(0, r.end - now)} />
+            <progress
+              aria-label="الوقت المتبقي"
+              max={r.end - r.start}
+              value={show ? 0 : Math.max(0, r.end - now)}
+            />
             <div>
               {show
                 ? r.note || 'انتهت الجولة'
@@ -673,9 +682,7 @@ export default function Game({ refresh }) {
                 <button
                   key={i}
                   disabled={!allowed || busy}
-                  className={
-                    show && q.correct === i ? 'yes' : pick === i ? (show ? 'no' : 'active') : ''
-                  }
+                  className={show && q.correct === i ? 'yes' : pick === i ? (show ? 'no' : 'active') : ''}
                   onClick={() => {
                     if (lock.current) return
                     if (r) setPendingPick({ key: r.questionKey, index: i })
@@ -692,9 +699,7 @@ export default function Game({ refresh }) {
                         if (!r) {
                           if (s.deadline && d.solo.q) {
                             msg(
-                              d.feedback.correct === i
-                                ? 'صح ✓'
-                                : 'الإجابة ' + q.options[d.feedback.correct],
+                              d.feedback.correct === i ? 'صح ✓' : 'الإجابة ' + q.options[d.feedback.correct],
                             )
                             return
                           }
@@ -758,39 +763,7 @@ export default function Game({ refresh }) {
             </b>
           </button>
         </div>
-        <div className="tabs">
-          {Object.keys(modes).map((k) => (
-            <button
-              key={k}
-              disabled={!host}
-              className={r.mode === k ? 'active' : ''}
-              onClick={() => call('config', { mode: k, limit: r.limit })}
-            >
-              {modes[k]}
-            </button>
-          ))}
-        </div>
-        <p>
-          {r.mode === 'cup'
-            ? 'كل جولتين يخرج صاحب أقل نتيجة. التعادل يُحسم بأسئلة إضافية، وفي النهائي يفوز الأسرع بإجابة صحيحة.'
-            : r.mode === 'speed'
-              ? 'نقطة لأول إجابة صحيحة في كل سؤال، دون إقصاء.'
-              : 'لكل لاعب دور، والفائز صاحب أكبر عدد من الإجابات الصحيحة. نكمّل الدورة الأخيرة لتتساوى الأدوار.'}
-        </p>
-        {r.mode !== 'cup' && (
-          <div className="tabs">
-            {[12, 20, 24].map((n) => (
-              <button
-                key={n}
-                disabled={!host}
-                className={r.limit === n ? 'active' : ''}
-                onClick={() => call('config', { mode: r.mode, limit: n })}
-              >
-                {n} سؤال
-              </button>
-            ))}
-          </div>
-        )}
+        <Rules room={r} edit={host ? () => open('تعديل الغرفة') : null} />
         {r.seats.map((p) => (
           <div className="row line" key={p.id}>
             <Person p={p} />
@@ -839,7 +812,7 @@ export default function Game({ refresh }) {
   function match() {
     return (
       <>
-        <div className="row">
+        <div className="row matchHeader">
           <h2>
             {r.state === 'done'
               ? 'النتيجة'
@@ -849,6 +822,7 @@ export default function Game({ refresh }) {
                   ? 'المواجهة النهائية'
                   : modes[r.mode]}
           </h2>
+          <Chat key={r.chatId || r.code} chatId={r.chatId} code={r.code} id={u.id} report={msg} />
           <button
             onClick={() =>
               r.state === 'done' || r.state === 'lobby' ? room('leave') : open('مغادرة المباراة')
@@ -883,29 +857,33 @@ export default function Game({ refresh }) {
                 )}
               </section>
             ) : (
-              quiz()
+              <Arena room={r} id={u.id}>
+                {quiz()}
+              </Arena>
             )}
-            <section className="panel">
-              {r.seats.map((p) => (
-                <div key={p.id} className="row line">
-                  <Person p={p} />
-                  <small>
-                    {p.out
-                      ? 'خرج'
-                      : r.state === 'play'
-                        ? !p.online
-                          ? 'انقطع الاتصال'
-                          : p.answered
-                            ? 'أجاب'
-                            : ''
-                        : r.state === 'reveal' && p.pick != null
-                          ? (p.pick === q.correct ? '✓' : '×') + ' ' + (p.ms / 1000).toFixed(2) + ' ث'
-                          : ''}
-                  </small>
-                  <b>{p.score} نقطة</b>
-                </div>
-              ))}
-            </section>
+            {r.state === 'done' && (
+              <section className="panel">
+                {r.seats.map((p) => (
+                  <div key={p.id} className="row line">
+                    <Person p={p} />
+                    <small>
+                      {p.out
+                        ? 'خرج'
+                        : r.state === 'play'
+                          ? !p.online
+                            ? 'انقطع الاتصال'
+                            : p.answered
+                              ? 'أجاب'
+                              : ''
+                          : r.state === 'reveal' && p.pick != null
+                            ? (p.pick === q.correct ? '✓' : '×') + ' ' + (p.ms / 1000).toFixed(2) + ' ث'
+                            : ''}
+                    </small>
+                    <b>{p.score} نقطة</b>
+                  </div>
+                ))}
+              </section>
+            )}
           </>
         )}
       </>
@@ -926,11 +904,7 @@ export default function Game({ refresh }) {
                 open('')
               }}
             >
-              {r.state === 'done'
-                ? 'عرض النتيجة'
-                : r.state === 'lobby'
-                  ? 'العودة للغرفة'
-                  : 'العودة للمباراة'}
+              {r.state === 'done' ? 'عرض النتيجة' : r.state === 'lobby' ? 'العودة للغرفة' : 'العودة للمباراة'}
             </button>
             <button
               className="bare"
@@ -997,7 +971,7 @@ export default function Game({ refresh }) {
               count="3 أنماط"
               i={4}
               action="أنشئ"
-              onClick={() => room('create')}
+              onClick={() => open('إنشاء غرفة')}
             />
             <Scene
               title="انضمام إلى غرفة"
@@ -1072,6 +1046,9 @@ export default function Game({ refresh }) {
     )
   }
   function modal() {
+    if (page === 'إنشاء غرفة') return <Setup busy={busy} submit={(values) => room('create', values)} />
+    if (page === 'تعديل الغرفة' && r && host)
+      return <Setup busy={busy} room={r} submit={(values) => call('config', values, () => open(''))} />
     let p = page === 'صديق' ? view : u
     if (page === 'الأصدقاء' || page === 'دعوة صديق') return friends
     if (page === 'مغادرة المباراة')
@@ -1289,7 +1266,7 @@ export default function Game({ refresh }) {
             role="dialog"
             aria-modal="true"
             aria-label={page}
-            className="panel modal"
+            className={'panel modal ' + (['إنشاء غرفة', 'تعديل الغرفة'].includes(page) ? 'configModal' : '')}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="row">

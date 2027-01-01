@@ -286,6 +286,48 @@ function notify(ids, direct = false) {
     }
   }
 }
+// Lobby and match share a bounded, transient chat. No arena writes per message.
+const chats = new Map()
+setInterval(() => {
+  const liveIds = new Set(Object.values(world.rooms).map((r) => r.uid))
+  for (const key of chats.keys()) if (!liveIds.has(key)) chats.delete(key)
+}, 60000).unref()
+function roomChat(who, b) {
+  const u = userFor(who.key),
+    r = world.rooms[u?.room]
+  if (!r || r.code !== b.code || u.id !== b.player || !players(r).includes(u.id))
+    denied('الدردشة متاحة لأعضاء الغرفة فقط', 403)
+  limit('chat-read:' + who.key, 70, 10000)
+  const items = chats.get(r.uid) || []
+  if (b.op === 'chatHistory') return { items }
+  const text =
+    typeof b.text === 'string'
+      ? b.text.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, ' ').trim()
+      : ''
+  if (!text || text.length > 180) denied('اكتب رسالة حتى 180 حرفًا')
+  limit('chat-send:' + who.key, 6, 10000)
+  const item = {
+    id: randomUUID(),
+    author: u.id,
+    name: u.name,
+    text,
+    at: Date.now(),
+    code: r.code,
+    chatId: r.chatId,
+  }
+  items.push(item)
+  if (items.length > 40) items.shift()
+  chats.set(r.uid, items)
+  const packet = 'event: chat\ndata: ' + JSON.stringify(item) + '\n\n'
+  for (const id of players(r)) {
+    for (const c of streams.get(world.users[id]?.key) || []) {
+      if (c.expires <= Date.now() || c.res.destroyed || c.res.writableEnded || c.res.writableLength > 65536)
+        continue
+      c.res.write(packet)
+    }
+  }
+  return { item }
+}
 function players(r) {
   return (r?.seats || []).filter((p) => !p.bot && !p.departed).map((p) => p.id)
 }
@@ -442,6 +484,7 @@ const mime = {
   '.js': 'text/javascript',
   '.woff2': 'font/woff2',
   '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain',
 }
@@ -449,7 +492,11 @@ const dist = join(import.meta.dirname, 'dist')
 for (const file of readdirSync(dist, { recursive: true, withFileTypes: true })) {
   if (!file.isFile() || !mime[extname(file.name)]) continue
   const path = join(file.parentPath, file.name),
-    body = readFileSync(path)
+    raw = readFileSync(path),
+    body =
+      origin && file.name === 'index.html'
+        ? Buffer.from(raw.toString().replaceAll('https://taal.skyhost.tech/', () => origin + '/'))
+        : raw
   files.set(path.slice(dist.length).replaceAll('\\', '/'), {
     body,
     type: mime[extname(path)],
@@ -517,6 +564,7 @@ const server = http.createServer(async (req, res) => {
           return send(res, { ok: true })
         }
 
+        if (b.op === 'chat' || b.op === 'chatHistory') return send(res, roomChat(who, b))
         if (b.op === 'roomSync') {
           limit('room-sync:' + who.key, 100, 10000)
           const u = userFor(who.key)

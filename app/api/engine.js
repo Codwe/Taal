@@ -2,7 +2,47 @@ import verses from './verses.json' with { type: 'json' }
 import { randomInt, randomUUID } from 'node:crypto'
 import hard from './daily.js'
 import { questions as base } from './bank.js'
-const Q = base.concat(hard)
+import { additions } from './rounds.js'
+// Preserve legacy IDs, including the daily questions stored between sessions.
+export const allQuestions = base.concat(hard, additions)
+const Q = allQuestions
+const topics = { word: 'معاني الكلمات', meaning: 'مقصد الشاعر', grammar: 'النحو' }
+function settings(b, previous = {}) {
+  const {
+    mode = previous.mode ?? 'cup',
+    limit = previous.limit ?? 12,
+    topic = previous.topic ?? 'all',
+    seconds = previous.seconds ?? 20,
+    penalty = previous.penalty ?? false,
+  } = b
+  check(
+    ['normal', 'speed', 'cup'].includes(mode) && ['all', ...Object.keys(topics)].includes(topic),
+    'اختر قسمًا ونمطًا متاحين',
+  )
+  check(Number.isInteger(seconds) && seconds >= 5 && seconds <= 120, 'وقت السؤال من 5 إلى 120 ثانية')
+  check(Number.isInteger(limit) && limit >= 3 && limit <= 200, 'اختر من 3 إلى 200 سؤال')
+  check(typeof penalty === 'boolean')
+  return { mode, limit, topic, seconds, penalty: mode !== 'cup' && penalty }
+}
+const competitive = Q.map((_, i) => i).filter((i) => {
+  if (i >= base.length && i < base.length + hard.length) return false
+  const [, kind, , , prompt] = Q[i]
+  if (kind === topics.grammar) return prompt.includes('إعراب')
+  if (kind === topics.word) return !prompt.includes('من صداقته') && !prompt.includes('بيض الهند')
+  return kind === topics.meaning
+})
+function drawDeck(r) {
+  const groups = Object.entries(topics)
+    .filter(([key]) => !r.topic || r.topic === 'all' || key === r.topic)
+    .map(([, type]) => mix(competitive.filter((i) => Q[i][1] === type)))
+  const deck = []
+  while (groups.some((g) => g.length)) {
+    for (const group of mix(groups)) if (group.length) deck.push(group.pop())
+  }
+  deck.reverse() // begin() takes the next card from the end.
+  if (deck.at(-1) === r.q?.i) deck.push(deck.shift())
+  return deck
+}
 const random = (n) => randomInt(n)
 function mix(a) {
   a = [...a]
@@ -71,8 +111,8 @@ function begin(r, now) {
   r.index++
   r.state = 'play'
   r.start = now + 1200
-  r.end = r.start + 20000
-  if (!r.deck?.length) r.deck = mix(ids)
+  r.end = r.start + (r.seconds || 20) * 1000
+  if (!r.deck?.length) r.deck = drawDeck(r)
   r.q = ask(r.deck.pop())
   r.turn = r.mode === 'normal' ? r.seats[(r.index - 1) % r.seats.length].id : null
   r.final = r.mode === 'cup' && active(r).length === 2
@@ -80,10 +120,11 @@ function begin(r, now) {
     .filter((p) => !r.turn || r.turn === p.id)
     .map((p) => p.id)
   for (let p of r.seats) {
+    delete p.delta
     delete p.pick
     delete p.ms
     if (p.bot) {
-      p.delay = 2500 + random(6000)
+      p.delay = Math.min(2500 + random(6000), r.end - r.start - 300 - random(900))
       p.smart = Math.random() < 0.66
     }
   }
@@ -117,16 +158,26 @@ export function tick(r, U, now) {
       if (p.pick === correct) u.good++
       u.log = [{ i: r.q.i, pick: r.q.opts[p.pick] ?? -1 }, ...u.log].slice(0, 30)
     }
+    p.delta = 0
     if (p.pick === correct) p.hit++
+    else if (p.pick != null && r.penalty && r.mode !== 'cup') {
+      p.delta = -1
+      p.score--
+    }
   }
   if (r.mode === 'speed' || r.final) {
     if (right.length > 1 && right[0].ms === right[1].ms) r.note = 'تعادل في السرعة'
     else if (right.length) {
       right[0].score++
+      right[0].delta = 1
       r.note = 'الأسرع • ' + right[0].name + ' في ' + (right[0].ms / 1000).toFixed(2) + ' ث'
       if (r.final) r.winners = [right[0].id]
     } else r.note = 'لا إجابات صحيحة'
-  } else for (let p of right) p.score++
+  } else
+    for (let p of right) {
+      p.score++
+      p.delta = 1
+    }
   if (r.mode === 'cup' && !r.final) {
     r.round++
     if (r.round >= 2) {
@@ -140,9 +191,7 @@ export function tick(r, U, now) {
     }
   }
   if (r.mode !== 'cup' && r.index >= r.limit)
-    r.winners = r.seats
-      .filter((p) => p.score === Math.max(...r.seats.map((s) => s.score)))
-      .map((p) => p.id)
+    r.winners = r.seats.filter((p) => p.score === Math.max(...r.seats.map((s) => s.score))).map((p) => p.id)
   if (!r.winners && r.mode === 'cup' && r.idle >= 5 && !active(r).some((p) => p.bot)) {
     r.cancelled = true
     r.note = 'توقفت المباراة لعدم النشاط'
@@ -186,6 +235,7 @@ export function roomView(r, U, id, now, day = dayNumber(now)) {
     r && {
       ...r,
       uid: undefined,
+      chatId: r.chatId,
       deck: undefined,
       q:
         r.q &&
@@ -352,15 +402,16 @@ export function run(db, key, b, now = Date.now()) {
     do {
       code = String(100000 + random(900000))
     } while (R[code])
+    const setup = settings(b)
     u.room = code
     r = R[code] = {
       uid: randomUUID(),
+      chatId: randomUUID(),
       code,
       host: id,
       seats: [seat()],
       state: 'lobby',
-      mode: 'cup',
-      limit: 12,
+      ...setup,
       index: 0,
       round: 0,
     }
@@ -373,6 +424,7 @@ export function run(db, key, b, now = Date.now()) {
     check(r?.state === 'done' && r.host === id)
     r = R[r.code] = {
       uid: randomUUID(),
+      chatId: randomUUID(),
       code: r.code,
       host: id,
       seats: r.seats
@@ -381,8 +433,7 @@ export function run(db, key, b, now = Date.now()) {
           p.bot ? { id: p.id, name: p.name, bot: true, ready: true, score: 0, hit: 0 } : seat(p.id),
         ),
       state: 'lobby',
-      mode: r.mode,
-      limit: r.originalLimit || 12,
+      ...settings({ limit: r.originalLimit || 12 }, r),
       index: 0,
       round: 0,
     }
@@ -430,9 +481,7 @@ export function run(db, key, b, now = Date.now()) {
       r.seats = r.seats.filter((p) => p !== target)
     }
     if (op === 'config') {
-      check(['cup', 'normal', 'speed'].includes(b.mode) && [12, 20, 24].includes(b.limit))
-      r.mode = b.mode
-      r.limit = b.limit
+      Object.assign(r, settings(b, r))
       r.seats.forEach((p) => (p.ready = !!p.bot))
     }
     if (op === 'start') {
@@ -446,8 +495,7 @@ export function run(db, key, b, now = Date.now()) {
     check(!r, 'غادر الغرفة أولًا لبدء التدريب')
     let pool = ids.filter((i) => !b.type || b.type === 'daily' || Q[i][1] === b.type)
     if (['بقاء', 'دقيقة'].includes(b.type)) pool = ids
-    if (b.type === 'errors')
-      pool = [...new Set(u.log.filter((x) => x.pick !== Q[x.i][6]).map((x) => x.i))]
+    if (b.type === 'errors') pool = [...new Set(u.log.filter((x) => x.pick !== Q[x.i][6]).map((x) => x.i))]
     check(pool.length, 'لا توجد أخطاء للمراجعة')
     if (b.type === 'daily') {
       check(d.n < 3 && u.completed !== day, 'أنهيت تحدي اليوم بالفعل')

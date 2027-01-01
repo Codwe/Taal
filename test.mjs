@@ -1,8 +1,8 @@
 import hard from './app/api/daily.js'
-import { run, daily } from './app/api/engine.js'
+import { run, daily, allQuestions } from './app/api/engine.js'
 import { questions } from './app/api/bank.js'
 import assert from 'node:assert/strict'
-for (const q of questions.concat(hard)) {
+for (const q of allQuestions) {
   assert.equal(q[5].length, 4)
   assert.equal(new Set(q[5]).size, 4)
   assert(q[5][q[6]])
@@ -27,7 +27,7 @@ for (let mode of ['cup', 'speed', 'normal']) {
     turns = 0
   while (r.state === 'play' && turns++ < 30) {
     now = r.start + 1000
-    let x = r.q.opts.indexOf(questions[r.q.i][6])
+    let x = r.q.opts.indexOf(allQuestions[r.q.i][6])
     for (let [i, p] of users.entries()) {
       let id = go(p).user.id
       if (r.eligible.includes(id)) {
@@ -141,7 +141,7 @@ console.log('60 theme pairs, validation, persistence and account isolation PASS'
   act('a', 'start')
   const match = w.rooms[code]
   clock = match.start + 100
-  const pick = match.q.opts.indexOf(questions[match.q.i][6])
+  const pick = match.q.opts.indexOf(allQuestions[match.q.i][6])
   const answer = { room: code, index: 1, questionKey: match.questionKey, pick }
   act('a', 'pick', answer)
   clock += 10
@@ -212,3 +212,72 @@ import selections from './app/api/verses.json' with { type: 'json' }
     '1,000 distinct source poems verified, 50-visit exclusion window, 40 independent profiles x 30 days PASS',
   )
 }
+
+// Production deck and clock with simulated time. Keep this test independent of browser timing.
+for (const topic of ['grammar', 'word', 'meaning', 'all']) {
+  const db = { users: {}, rooms: {} }
+  let now = Date.now()
+  const act = (who, op, args = {}) => run(db, who, { op, ...args }, now).data
+  assert.throws(() => act('a', 'create', { topic: 'unknown' }))
+  const a = act('a', 'create', { topic, mode: 'normal', seconds: 7, limit: 199, penalty: true })
+  const code = a.room.code
+  const b = act('b', 'join', { code })
+  const room = db.rooms[code]
+  for (const opt of [
+    { seconds: 0 },
+    { seconds: 121 },
+    { seconds: 6.5 },
+    { limit: 201 },
+    { limit: 2 },
+    { limit: '4' },
+    { penalty: 'false' },
+  ])
+    assert.throws(() => act('a', 'config', opt))
+  act('a', 'ready')
+  act('b', 'ready')
+  act('a', 'start')
+  assert.equal(room.limit, 200)
+  const types = new Set(),
+    seen = new Set()
+  for (let j = 0; j < 200; j++) {
+    assert.equal(room.end - room.start, 7000)
+    const turn = j % 2 ? 'b' : 'a'
+    assert.equal(room.turn, turn === 'a' ? a.user.id : b.user.id)
+    now = room.start + 10
+    const item = act(turn, 'sync').room.q
+    assert.equal(item.correct, undefined)
+    types.add(item.type)
+    if (j === 2 && topic === "all") assert.equal(types.size, 3)
+    if (j < 60) {
+      assert(!seen.has(item.id))
+      seen.add(item.id)
+    }
+    if (topic === 'word') assert(!/«[^»]* [^»]*»/.test(item.prompt))
+    const good = room.q.opts.indexOf(allQuestions[room.q.i][6])
+    const answer = {
+      room: code,
+      index: room.index,
+      questionKey: room.questionKey,
+      pick: turn === 'a' ? good : (good + 1) % 4,
+    }
+    if (!j) assert.throws(() => act('b', 'pick', answer))
+    const reveal = act(turn, 'pick', answer).room
+    assert.equal(reveal.state, 'reveal')
+    assert.equal(reveal.seats[j % 2].delta, j % 2 ? -1 : 1)
+    now = room.next
+    act('a', 'sync')
+  }
+  assert.equal(room.state, 'done')
+  assert.deepEqual(
+    room.seats.map((x) => x.score),
+    [100, -100],
+  )
+  if (topic === 'all') assert.equal(types.size, 3)
+  else
+    assert.deepEqual([...types], [{ grammar: 'النحو', word: 'معاني الكلمات', meaning: 'مقصد الشاعر' }[topic]])
+  const replay = act('a', 'replay').room
+  assert.equal(replay.topic, topic)
+  assert.equal(replay.limit, 199)
+  assert.equal(replay.seconds, 7)
+}
+console.log('Topic filtering, turn gating, 800 questions, penalty, timers and replay PASS')

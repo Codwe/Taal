@@ -1,0 +1,727 @@
+.configModal {
+  width: min(584px, 100%);
+  padding: 23px 26px;
+}
+.pickTopic > div,
+.modePick,
+.quick,
+.roomSetup {
+  display: grid;
+  gap: 12px;
+}
+.pickTopic > div {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pickTopic button {
+  overflow: hidden;
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  align-items: start;
+  justify-content: end;
+  gap: 0;
+  text-align: right;
+  isolation: isolate;
+  min-height: 156px;
+  padding: 13px 16px;
+  border-radius: 19px;
+}
+.pickTopic img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+  z-index: -2;
+  transition: transform 0.6s var(--ease);
+}
+.pickTopic button:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    transparent 8%,
+    color-mix(in srgb, var(--panel) 88%, transparent) 71%,
+    var(--panel)
+  );
+}
+.pickTopic button:hover img {
+  transform: scale(1.06);
+}
+.pickTopic b {
+  font-size: 21px;
+}
+.pickTopic svg {
+  position: absolute;
+  left: 15px;
+  bottom: 38px;
+  color: var(--accent);
+}
+.pickTopic small {
+  font-weight: 500;
+}
+.roomSetup,
+.pickTopic {
+  animation: arrive 0.48s var(--ease);
+}
+.roomSetup {
+  gap: 13px;
+  grid-template-columns: 100%;
+  align-items: stretch;
+}
+.roomSetup .sectionBack {
+  padding: 4px 0 8px;
+  justify-content: start;
+  background: none;
+  border: 0;
+  color: var(--accent);
+}
+.sectionBack small {
+  margin-inline-start: auto;
+}
+.modePick {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.modePick button {
+  flex-direction: column;
+  padding: 12px 0 8px;
+  gap: 5px;
+}
+.modePick button[aria-pressed='true'],
+.quick button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+.roomSetup p {
+  font-size: 15px;
+  margin: -4px 0 0;
+}
+.dial {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.stepper,
+.penalty,
+.ruleTime {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.stepper button {
+  padding: 7px;
+  min-height: 32px;
+  border-radius: 9px;
+}
+.stepper input {
+  width: 64px;
+  text-align: center;
+  padding: 3px;
+  appearance: textfield;
+  font-weight: bold;
+}
+.stepper input::-webkit-inner-spin-button,
+.stepper input::-webkit-outer-spin-button {
+  appearance: none;
+}
+.quick {
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 9px;
+}
+.quick button {
+  padding: 5px 0;
+  font-size: 15px;
+  border-radius: 9px;
+}
+.dial small {
+  font-size: 13px;
+}
+.penalty {
+  font-size: 16px;
+  cursor: pointer;
+}
+.gameRules {
+  border-block: 1px solid var(--line);
+  margin: 15px 0;
+  padding: 12px 0;
+}
+.gameRules .row b {
+  color: var(--accent);
+  font-size: 20px;
+}
+.gameRules button {
+  padding: 6px 11px;
+  font-size: 15px;
+}
+.ruleTime {
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+main:has(.arena) {
+  width: min(100%, 1070px);
+}
+.matchHeader {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+.matchHeader h2 {
+  flex: 1;
+}
+.matchHeader button {
+  padding: 8px 15px;
+}
+.chatDock {
+  position: relative;
+  z-index: 5;
+}
+.chatButton b {
+  display: grid;
+  place-items: center;
+  font: 700 13px T;
+  color: var(--on);
+  background: var(--accent);
+  border-radius: 50%;
+  min-width: 21px;
+  height: 21px;
+}
+.chatBox {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  width: min(335px, calc(100vw - 34px));
+  border-radius: 21px;
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 56px #0005;
+  animation: arrive 0.38s var(--ease);
+}
+.chatLog {
+  max-height: 42dvh;
+  height: 310px;
+  overflow: auto;
+  padding: 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--line);
+}
+.chatLog > div {
+  font-size: 15px;
+  align-self: flex-end;
+  max-width: 87%;
+  padding: 6px 12px 9px;
+  overflow-wrap: anywhere;
+  background: var(--control);
+  border-radius: 16px 16px 16px 4px;
+}
+.chatLog .mine {
+  align-self: flex-start;
+  background: var(--accent-bg);
+  border-radius: 16px 16px 4px 16px;
+}
+.chatLog b {
+  font-size: 13px;
+  color: var(--accent);
+}
+.chatBox form {
+  margin-top: 10px;
+  gap: 6px;
+}
+.chatBox form input {
+  padding: 7px 10px;
+  font-size: 16px;
+}
+.chatBox form button {
+  height: 41px;
+  padding: 0 12px;
+}
+.arena {
+  --rail: 142px;
+  --gap: clamp(20px, 4vw, 62px);
+  --tile: 116px;
+  position: relative;
+  display: grid;
+  direction: ltr;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: start;
+  margin: 18px auto 0;
+}
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  min-height: 398px;
+}
+.arena.hasTurn .protected {
+  margin-top: calc(var(--tile) + 12px);
+}
+.arena.hasTurn .rail {
+  padding-top: 30px;
+}
+.protected {
+  direction: rtl;
+  position: relative;
+  min-width: 0;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.masked > .quiz {
+  visibility: hidden;
+}
+.masked > button {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: max-content;
+  height: max-content;
+}
+.glass {
+  background:
+    linear-gradient(130deg, color-mix(in srgb, var(--fg) 4%, transparent), transparent 60%),
+    color-mix(in srgb, var(--panel) 72%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--fg) 19%, transparent);
+  box-shadow:
+    inset 0 1px 0 #ffffff0e,
+    0 15px 45px #0001;
+}
+.arena .quiz {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  min-height: 362px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(20px, 2.1vw, 32px);
+}
+.arena .quiz:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url(/weave.svg) left top/195px repeat;
+  mask-image: linear-gradient(120deg, black, transparent 35%, transparent 70%, black);
+  opacity: 0.075;
+  z-index: -1;
+  pointer-events: none;
+}
+.arena .quiz .row {
+  font-size: 16px;
+  color: var(--sub);
+}
+.arena .quiz .row b {
+  color: var(--accent);
+}
+.arena .quiz progress {
+  appearance: none;
+  height: 5px;
+  background: var(--line);
+  vertical-align: middle;
+  border: none;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.arena progress::-webkit-progress-bar {
+  background: transparent;
+}
+.arena progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 9px;
+}
+.arena .quiz .poem {
+  margin: 16px 0 4px;
+  line-height: 1.55;
+}
+.arena .quiz .poet {
+  font-size: 20px;
+}
+.arena .quiz .ask {
+  font-weight: 700;
+  margin: 15px 0;
+}
+.arena .answers button:not(.yes, .no, .active) {
+  background: color-mix(in srgb, var(--control) 64%, transparent);
+}
+.arena .answers button:not(.yes, .no, .active):enabled:hover {
+  background: var(--accent-bg);
+}
+.arena .answers button {
+  min-height: 54px;
+}
+.playerTile {
+  width: var(--rail);
+  height: var(--tile);
+  padding: 10px 6px 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  direction: rtl;
+  border-radius: 20px;
+  position: relative;
+  z-index: 2;
+  line-height: 1.38;
+}
+.tileFace {
+  flex: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 4px;
+  border: 1px solid hsl(var(--h) 44% 65% / 0.45);
+  background: radial-gradient(circle at 32% 10%, hsl(var(--h) 54% 47%), hsl(var(--h) 36% 23%));
+  color: #fff6df;
+  font: 25px R;
+  border-radius: 50%;
+  width: 45px;
+  height: 45px;
+}
+.tileFace .lucide-crown {
+  position: absolute;
+  right: -5px;
+  top: -3px;
+  color: #ffd88f;
+  fill: #916035;
+  transform: rotate(23deg);
+}
+.playerTile b {
+  font-size: 16px;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.playerTile small {
+  font-size: 13px;
+  height: 19px;
+  color: var(--sub);
+}
+.tileScore {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font:
+    700 17px/1.35 T,
+    Arial;
+  color: var(--accent);
+  min-width: 25px;
+  text-align: center;
+}
+.playerTile.lifted {
+  position: absolute;
+  top: 0;
+  left: calc(50% + var(--gap) / 2);
+  border-color: var(--accent);
+  box-shadow: 0 6px 28px color-mix(in srgb, var(--accent) 12%, transparent);
+  z-index: 3;
+}
+.lifted small {
+  color: var(--accent);
+}
+.gone {
+  opacity: 0.55;
+}
+.playerTile.good {
+  border-color: #65b691;
+}
+.playerTile.miss {
+  border-color: #e06065;
+}
+.verdict {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  right: -7px;
+  top: -7px;
+  color: white;
+  border-radius: 17px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  font-weight: 700;
+  font-size: 15px;
+  background: #b9343f;
+  animation: pointPop 0.65s var(--ease);
+}
+.good .verdict {
+  background: #19774c;
+}
+@keyframes pointPop {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.45);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.18);
+  }
+  100% {
+    transform: none;
+  }
+}
+.arena.many .playerTile {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-content: center;
+  padding: 6px 8px;
+  height: 69px;
+  border-radius: 16px;
+}
+.many .tileFace {
+  width: 32px;
+  height: 32px;
+  margin: 0 0 0 5px;
+  font-size: 18px;
+}
+.many .playerTile b {
+  max-width: 58%;
+  font-size: 14px;
+}
+.many .playerTile small {
+  width: 100%;
+  text-align: center;
+}
+.arena.many {
+  --rail: 158px;
+  --tile: 69px;
+}
+@media (max-width: 740px) {
+  .arena,
+  .arena.many {
+    --rail: 100%;
+    --tile: 78px;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    gap: 14px;
+    margin-top: 15px;
+  }
+  .arena .rail,
+  .arena.hasTurn .rail {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: center;
+    min-height: 0;
+    gap: 7px;
+    padding: 0;
+    width: 100%;
+  }
+  .arena .playerTile,
+  .arena.many .playerTile {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: nowrap;
+    border-radius: 14px;
+    height: var(--tile);
+    padding: 4px 3px;
+    line-height: 1.24;
+  }
+  .arena .playerTile b {
+    font-size: 13px;
+    max-width: 100%;
+  }
+  .arena .tileFace {
+    width: 31px;
+    height: 31px;
+    font-size: 17px;
+    margin: 0 auto 3px;
+  }
+  .arena .tileFace svg {
+    max-width: 18px;
+  }
+  .arena .tileScore {
+    top: 5px;
+    left: 0;
+    min-width: 19px;
+    font-size: 14px;
+  }
+  .arena .playerTile small {
+    font-size: 11px;
+    height: 14px;
+  }
+  .arena .verdict {
+    right: -4px;
+    top: -7px;
+    height: 19px;
+    font-size: 12px;
+    min-width: 19px;
+    padding: 0 3px;
+  }
+  .arena .playerTile.lifted {
+    width: 114px;
+    position: relative;
+    grid-column: 1/-1;
+    grid-row: 3;
+    margin: auto;
+    left: auto;
+    bottom: auto;
+  }
+  .arena.hasTurn .protected,
+  .arena .protected {
+    margin: 0;
+    width: 100%;
+  }
+  .arena .quiz {
+    padding: 15px;
+    min-height: 315px;
+    border-radius: 20px;
+  }
+  .arena .quiz .row {
+    font-size: 14px;
+  }
+  .arena .quiz .poem {
+    font-size: clamp(21px, 5.7vw, 28px);
+    margin: 10px 0 0;
+  }
+  .arena .quiz .ask {
+    font-size: 17px;
+    margin: 10px 0;
+  }
+  .arena .answers {
+    gap: 7px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .arena .answers button {
+    font-size: 15px;
+    padding: 9px 6px;
+    min-height: 51px;
+  }
+  .arena .quiz .feedback {
+    font-size: 14px;
+    margin: 12px 0 0;
+  }
+  .matchHeader h2 {
+    font-size: 19px;
+  }
+  .matchHeader button {
+    padding: 7px 10px;
+    font-size: 15px;
+  }
+  .chatBox {
+    position: fixed;
+    inset: auto 12px 14px;
+    width: auto;
+    z-index: 9;
+  }
+  .chatButton span {
+    display: none;
+  }
+  .configModal {
+    padding: 18px;
+  }
+  .quick {
+    gap: 4px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .pickTopic > div {
+    gap: 8px;
+  }
+  .pickTopic button {
+    min-height: 138px;
+    padding: 10px;
+  }
+  .pickTopic b {
+    font-size: 18px;
+  }
+  .pickTopic svg {
+    display: none;
+  }
+  .pickTopic small {
+    font-size: 12px;
+  }
+  .modePick button {
+    font-size: 15px;
+  }
+  .modePick {
+    gap: 5px;
+  }
+  .gameRules .row b {
+    font-size: 17px;
+  }
+  .ruleTime {
+    font-size: 15px;
+  }
+}
+@media print {
+  .protected {
+    display: none !important;
+  }
+}
+
+.arena .quiz .row bdi {
+  font-variant-numeric: tabular-nums;
+}
+.arena .answers button:disabled {
+  opacity: 1;
+}
+.arena .playerTile.miss .tileFace,
+.arena .playerTile.good .tileFace {
+  animation: tilePulse 0.53s var(--ease);
+}
+@keyframes tilePulse {
+  40% {
+    transform: scale(1.17);
+  }
+  75% {
+    transform: scale(0.95);
+  }
+}
+@media (min-width: 741px) and (max-height: 810px) {
+  .arena {
+    --tile: 92px;
+    margin-top: 10px;
+  }
+  .arena .quiz {
+    padding: 17px 23px;
+  }
+  .arena .quiz .poem {
+    font-size: 29px;
+    margin-top: 7px;
+  }
+  .arena .quiz .ask {
+    margin: 8px 0 12px;
+  }
+  .playerTile .tileFace {
+    width: 36px;
+    height: 36px;
+    font-size: 20px;
+  }
+  .arena .answers button {
+    min-height: 46px;
+  }
+}
+@media (max-width: 740px) {
+  .arena .glass {
+    backdrop-filter: blur(6px);
+  }
+  .arena .rail .playerTile {
+    backdrop-filter: none;
+    background: color-mix(in srgb, var(--panel) 84%, transparent);
+  }
+  .arena.many .tileScore {
+    font-size: 12px;
+  }
+}
+@media (max-width: 385px) {
+  .arena .playerTile .tileFace {
+    width: 28px;
+    height: 28px;
+  }
+  .quick button {
+    font-size: 14px;
+  }
+}
