@@ -1,3 +1,4 @@
+import { request } from './transport'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import {
   ArrowLeft,
@@ -87,7 +88,7 @@ export function Setup({ room, busy, submit }) {
                 S(true)
               }}
             >
-              <img src={'/panel' + img + '.webp'} alt="" />
+              <img src={import.meta.env.BASE_URL + 'panel' + img + '.webp'} alt="" />
               <b>{title}</b>
               <small>{sub}</small>
               <ArrowLeft size={18} />
@@ -377,7 +378,7 @@ export function Chat({ code, id, report, chatId }) {
     log = useRef(),
     shown = useRef(false)
   const post = async (op, text) => {
-    const response = await fetch('/api', {
+    const response = await request({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ op, text, code, player: id }),

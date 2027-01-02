@@ -23,6 +23,7 @@ async function start(database = target) {
       PORT: '0',
       HOST: '127.0.0.1',
       PUBLIC_ORIGIN: '',
+      PAGES_ORIGIN: '',
       DATA_DIR: dir,
     },
   })
@@ -101,7 +102,7 @@ try {
     B = { username: 'player_2', password }
   const home = await fetch(url + '/')
   assert.equal(home.status, 200)
-  assert.match(await home.text(), /property="og:image" content="https:\/\/taal.skyhost.tech\/og-cover.jpg"/)
+  assert.match(await home.text(), /property="og:image" content="https:\/\/taal.skyhost.tech\/og-cover.jpg\?v=black-1"/)
   const cover = await fetch(url + '/og-cover.jpg')
   assert.equal(cover.status, 200)
   assert.equal(cover.headers.get('content-type'), 'image/jpeg')

@@ -46,6 +46,46 @@ const derive = (password, salt) => kdf(password, salt, 64, { N: 32768, r: 8, p: 
 const origin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null
 const secure = origin?.startsWith('https://')
 const cookie = secure ? '__Host-taal' : 'taal'
+// Opt in only on the TLS game server. Keep Pages sessions separate from first-party sessions.
+const pagesOrigin = process.env.PAGES_ORIGIN || ''
+if (
+  pagesOrigin &&
+  (!secure ||
+    !pagesOrigin.startsWith('https://') ||
+    new URL(pagesOrigin).origin !== pagesOrigin ||
+    pagesOrigin === origin)
+)
+  throw Error('Set separate HTTPS origins for PUBLIC_ORIGIN and PAGES_ORIGIN (no path)')
+function allowClient(req, res) {
+  const from = req.headers.origin
+  res.setHeader('Vary', 'Origin')
+  if (pagesOrigin && from === pagesOrigin) {
+    res.pagesClient = true
+    req.pagesClient = true
+    res.setHeader('Access-Control-Allow-Origin', pagesOrigin)
+    res.setHeader('Access-Control-Allow-Credentials', 'true')
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+      res.setHeader('Access-Control-Max-Age', '600')
+      res.writeHead(204)
+      res.end()
+      return false
+    }
+  } else if (
+    req.headers['sec-fetch-site'] === 'cross-site' ||
+    (from && from !== (origin || 'http://' + req.headers.host))
+  ) {
+    denied('مصدر الطلب غير صحيح', 403)
+  }
+  return true
+}
+function sessionCookie(base, req) {
+  return base + (req.pagesClient ? '-pages' : '')
+}
+function cookiePolicy(res) {
+  return res.pagesClient ? 'None; Partitioned' : 'Lax'
+}
 const age = 14 * 86400,
   streams = new Map(),
   limits = new Map()
@@ -73,11 +113,12 @@ function send(res, data, status = 200) {
 }
 const active = new Map()
 async function identify(req) {
+  const name = sessionCookie(cookie, req)
   const token = sha(
     (req.headers.cookie || '')
       .split(/; */)
-      .find((v) => v.startsWith(cookie + '='))
-      ?.slice(cookie.length + 1) || '',
+      .find((v) => v.startsWith(name + '='))
+      ?.slice(name.length + 1) || '',
   )
   if (token === sha('')) return { token }
   const cached = active.get(token)
@@ -92,10 +133,12 @@ async function identify(req) {
 function issue(res, token = '') {
   res.setHeader(
     'Set-Cookie',
-    cookie +
+    sessionCookie(cookie, res) +
       '=' +
       token +
-      '; HttpOnly; Path=/; SameSite=Lax; Max-Age=' +
+      '; HttpOnly; Path=/; SameSite=' +
+      cookiePolicy(res) +
+      '; Max-Age=' +
       (token ? age : 0) +
       (secure ? '; Secure' : ''),
   )
@@ -111,7 +154,7 @@ setInterval(
   () => serial(() => pruneVisitors.run(Date.now())).catch((e) => console.error('cleanup', e.code)),
   3600000,
 ).unref()
-const visitorCookie = cookie + '-practice'
+
 async function visitor(req, res, b) {
   const ip = (process.env.TRUST_PROXY === '1' && req.headers['x-real-ip']) || req.socket.remoteAddress
   if (!['visit', 'sync', 'pick', 'solo', 'appearance'].includes(b.op) || b.room || b.code || b.questionKey)
@@ -121,6 +164,7 @@ async function visitor(req, res, b) {
     !['', 'daily', 'بقاء', 'دقيقة', 'النحو', 'معاني الكلمات', 'مقصد الشاعر', 'errors'].includes(b.type)
   )
     denied('نوع التدريب غير متاح')
+  const visitorCookie = sessionCookie(cookie + '-practice', req)
   const previous = (req.headers.cookie || '')
     .split(/; */)
     .find((k) => k.startsWith(visitorCookie + '='))
@@ -144,7 +188,9 @@ async function visitor(req, res, b) {
         visitorCookie +
           '=' +
           token +
-          '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' +
+          '; HttpOnly; SameSite=' +
+          cookiePolicy(res) +
+          '; Path=/; Max-Age=' +
           lifetime +
           (secure ? '; Secure' : ''),
       )
@@ -537,12 +583,7 @@ const server = http.createServer(async (req, res) => {
     const path = req.url.split('?')[0]
     if (path === '/healthz') return send(res, { ok: true })
     if (path === '/api' || path === '/events') {
-      if (
-        req.headers['sec-fetch-site'] === 'cross-site' ||
-        (req.headers.origin && req.headers.origin !== (origin || 'http://' + req.headers.host))
-      )
-        denied('مصدر الطلب غير صحيح', 403)
-
+      if (!allowClient(req, res)) return
       if (path === '/events' && req.method === 'GET') {
         return await serial(async () => {
           const who = await identify(req)
@@ -551,7 +592,11 @@ const server = http.createServer(async (req, res) => {
           return events(res, who, new URL(req.url, 'http://local').searchParams.get('live') === '1')
         })
       }
-      if (req.method !== 'POST' || req.headers['content-type']?.split(';')[0] !== 'application/json')
+      const media = req.headers['content-type']?.split(';')[0]
+      if (
+        req.method !== 'POST' ||
+        (media !== 'application/json' && !(res.pagesClient && media === 'text/plain'))
+      )
         denied('طلب غير صالح', 415)
       const b = await body(req)
       if (['login', 'register'].includes(b.op))

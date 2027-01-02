@@ -1,3 +1,4 @@
+import { request, apiOrigin, localOnly } from './transport'
 import { Scene, Verse } from './Scene'
 import { Auth } from './auth'
 import { flushSync } from 'react-dom'
@@ -209,7 +210,7 @@ export default function Game({ refresh }) {
     if (fastRequest.current || !live.current || !player.current) return
     fastRequest.current = true
     try {
-      const res = await fetch('/api', {
+      const res = await request({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'roomSync', player: player.current }),
@@ -271,7 +272,7 @@ export default function Game({ refresh }) {
     }
     try {
       const start = Date.now()
-      const res = await fetch('/api', {
+      const res = await request({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -380,7 +381,7 @@ export default function Game({ refresh }) {
       clearTimeout(timer)
       timer = setTimeout(() => call(), 28)
     }
-    const stream = new EventSource('/events?live=1')
+    const stream = new EventSource(apiOrigin + '/events?live=1', { withCredentials: true })
     stream.addEventListener('room', (e) => {
       try {
         applyRoomFrame(JSON.parse(e.data), true)
@@ -492,6 +493,21 @@ export default function Game({ refresh }) {
           <>
             {error}
             <button onClick={() => call()}>إعادة المحاولة</button>
+            {apiOrigin && !localOnly && (
+              <>
+                <a style={{ color: 'inherit' }} href={apiOrigin}>
+                  افتح موقع اللعب مباشرة
+                </a>
+                <button
+                  onClick={() => {
+                    location.hash = 'practice'
+                    location.reload()
+                  }}
+                >
+                  تدرّب على الجهاز
+                </button>
+              </>
+            )}
           </>
         )}
       </main>
@@ -1008,9 +1024,9 @@ export default function Game({ refresh }) {
             />
             {guest && (
               <div className="guestNote">
-                <LockKeyhole size={17} /> اللعب الجماعي متاح للمسجّلين{' '}
+                <LockKeyhole size={17} /> {localOnly ? 'التدريب على جهازك' : 'اللعب الجماعي متاح للمسجّلين'}{' '}
                 <button className="bare" onClick={() => login('مع الأصدقاء')}>
-                  سجّل الدخول
+                  {localOnly ? 'عن اللعب الجماعي' : 'سجّل الدخول'}
                 </button>
               </div>
             )}
@@ -1211,7 +1227,7 @@ export default function Game({ refresh }) {
           {guest ? (
             <button className="loginLink" onClick={() => login('حسابي')}>
               <UserRound size={18} />
-              تسجيل الدخول
+              {localOnly ? 'ضيف محلي' : 'تسجيل الدخول'}
             </button>
           ) : (
             pop('الملف الشخصي', UserRound, [

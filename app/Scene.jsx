@@ -15,14 +15,13 @@ export function Scene({ i, title, sub, count, onClick, action = 'ابدأ' }) {
       c.frame = 0
       if (!light.current || !light.current.offsetWidth) return
       const box = el.getBoundingClientRect()
-      light.current.style.transform =
-        'translate3d(' + (c.x - box.left) + 'px,' + (c.y - box.top) + 'px,0)'
+      light.current.style.transform = 'translate3d(' + (c.x - box.left) + 'px,' + (c.y - box.top) + 'px,0)'
     })
   }
   return (
     <button
       className={'deck art' + i}
-      style={{ '--i': i, '--card': 'url(/panel' + i + '.webp)' }}
+      style={{ '--i': i, '--card': 'url(' + import.meta.env.BASE_URL + 'panel' + i + '.webp)' }}
       onClick={onClick}
       onPointerEnter={follow}
       onPointerMove={follow}
@@ -92,11 +91,7 @@ export function Verse({ line }) {
               شروح tahaalselwii
             </a>{' '}
             بتصرّف تحت رخصة{' '}
-            <a
-              target="_blank"
-              rel="noopener noreferrer"
-              href="https://creativecommons.org/licenses/by/4.0/"
-            >
+            <a target="_blank" rel="noopener noreferrer" href="https://creativecommons.org/licenses/by/4.0/">
               CC BY 4.0
             </a>
           </details>

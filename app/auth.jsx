@@ -1,3 +1,4 @@
+import { request, apiOrigin, localOnly } from './transport'
 import { useState } from 'react'
 import { ArrowLeft, Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react'
 import { FocusPanel } from './appearance'
@@ -6,6 +7,20 @@ export function Auth({ refresh, theme, close, reason }) {
     [show, Show] = useState(false),
     [message, report] = useState(''),
     [sending, send] = useState(false)
+  if (localOnly)
+    return (
+      <FocusPanel className="welcome" title="التدريب الفردي" close={close}>
+        <p>تقدّمك في التدريب محفوظ على هذا الجهاز فقط. الحسابات والغرف والترتيب تحتاج اتصالًا بخادم اللعبة.</p>
+        {apiOrigin && (
+          <a style={{ color: 'inherit' }} href={apiOrigin}>
+            افتح موقع اللعب مباشرة
+          </a>
+        )}
+        <button className="light" onClick={close}>
+          رجوع
+        </button>
+      </FocusPanel>
+    )
   async function submit(e) {
     e.preventDefault()
     if (sending) return
@@ -13,7 +28,7 @@ export function Auth({ refresh, theme, close, reason }) {
     send(true)
     report('')
     try {
-      const r = await fetch('/api', {
+      const r = await request({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -26,6 +41,15 @@ export function Auth({ refresh, theme, close, reason }) {
       })
       const d = await r.json()
       if (r.ok) {
+        if (apiOrigin) {
+          const check = await request({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ op: 'sync' }),
+            signal: AbortSignal.timeout(9000),
+          })
+          if (!check.ok) return report('تعذّر حفظ الجلسة. افتح موقع اللعب مباشرة.')
+        }
         refresh()
         return
       }
@@ -38,6 +62,11 @@ export function Auth({ refresh, theme, close, reason }) {
   }
   return (
     <FocusPanel className="welcome" title="حساب تعال" close={close}>
+      {apiOrigin && (
+        <a style={{ color: 'inherit' }} href={apiOrigin}>
+          افتح موقع اللعب مباشرة
+        </a>
+      )}
       <button className="icon exitAuth" aria-label="إغلاق" onClick={close}>
         ×
       </button>

@@ -1,3 +1,4 @@
+import { localOnly } from './transport'
 import { useState, useEffect, useRef } from 'react'
 import {
   Check,
@@ -51,7 +52,7 @@ export function appearance(a) {
     '--accent': day ? light : dark,
     '--strength': a.opacity / 100,
     '--etched': a.carving / 100,
-    '--art': 'url(/' + themes[a.scene][0] + '.webp)',
+    '--art': 'url(' + import.meta.env.BASE_URL + themes[a.scene][0] + '.webp)',
     '--tint': palettes[themes[a.scene][2]][1],
   }
 }
@@ -63,7 +64,10 @@ function Samples({ a, change, all = false }) {
           Icon = scene === 4 ? Sun : Moon
         return (
           <button key={file} aria-pressed={a.scene === scene} onClick={() => change(preset(scene))}>
-            <span className={'swatch s' + scene} style={{ backgroundImage: 'url(/' + file + '.webp)' }}>
+            <span
+              className={'swatch s' + scene}
+              style={{ backgroundImage: 'url(' + import.meta.env.BASE_URL + file + '.webp)' }}
+            >
               <b>تَعَال</b>
               {a.scene === scene && <Check size={19} />}
             </span>
@@ -229,12 +233,10 @@ export function Guide({ a, change, finish, busy, guest }) {
         </button>
       </div>
       <div key={step} className="guideFrame">
-        <div className="ornament">
-          {step === 0 ? <Sparkles /> : step === 1 ? <Flame /> : <Feather />}
-        </div>
+        <div className="ornament">{step === 0 ? <Sparkles /> : step === 1 ? <Flame /> : <Feather />}</div>
         <h2>{steps[step][0]}</h2>
         <p>
-          {step === 2 && !guest
+          {step === 2 && localOnly ? 'التدريب الفردي متاح على جهازك. الغرف والحسابات تحتاج اتصالًا بخادم اللعبة.' : step === 2 && !guest
             ? 'اختار تدريب فردي أو اعمل غرفة وابعث لأصحابك دعوة أو كود الغرفة.'
             : steps[step][1]}
         </p>
@@ -280,7 +282,7 @@ export function Guide({ a, change, finish, busy, guest }) {
           {step !== 2 ? 'التالي' : guest ? 'متابعة كضيف' : 'ابدأ اللعب'}
           <ArrowLeft size={18} />
         </button>
-        {step === 2 && guest && (
+        {step === 2 && guest && !localOnly && (
           <button className="bare" disabled={busy} onClick={() => finish('auth')}>
             تسجيل الدخول
           </button>
